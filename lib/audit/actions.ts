@@ -1917,6 +1917,11 @@ export const AUDIT_ACTIONS = [
   // código de pareamento. Topo: ator, organização e a sessão de canal em
   // `resource_id`; metadata: o texto aceito e a versão (SHA-256) dele.
   "channel.qr_risk_accepted",
+  // Assistente Zapito: liberação de capacidades por tenant pelo super-admin e
+  // aprovação/recusa de ações propostas pelo assistente.
+  "admin.tenant.zapito_updated",
+  "zapito.proposal_approved",
+  "zapito.proposal_rejected",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */

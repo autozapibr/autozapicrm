@@ -341,6 +341,11 @@ const schema = z.object({
   // `z.string()` pelo mesmo motivo do knob acima: quem valida a grafia é o boot
   // do worker, e quem lê em runtime é `createDefaultRegistry`, via process.env.
   OPENROUTER_PROMPT_CACHE: z.string().optional().default(""),
+  // Opencode-GO (Assistente Zapito — modelo padrão deepseek-v4.1-flash). Opcional para não
+  // derrubar instalações sem a chave; quando ausente o widget informa na UI sem 500.
+  OPENCODE_GO_API_KEY: z.string().optional().default(""),
+  OPENCODE_GO_URL_BASE: z.string().optional().default(""),
+  OPENCODE_GO_MODEL: z.string().optional().default("deepseek-v4.1-flash"),
   // Transcrição de áudio num serviço COMPATÍVEL com o da OpenAI (Groq, um
   // Whisper próprio): a chave vale só para `/audio/transcriptions` — a conversa
   // com o cliente e a leitura de imagem continuam no provedor do ponto.

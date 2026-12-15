@@ -13,6 +13,7 @@ import { useNotifyOpenFromServiceWorker } from "@/lib/notifications/notify_open"
 import { ensureNotifyServiceWorker } from "@/lib/notifications/service_worker";
 import { estiloDaReserva, useOcupacaoDoRodape } from "@/lib/ui/rodape-ocupado";
 import { CLASSE_DA_SECAO, classeDaSecao } from "@/lib/navigation/classes-estaveis";
+import { ZapitoWidget } from "@/components/zapito/ZapitoWidget";
 
 interface AppShellProps {
   sidebarCollapsed: boolean;
@@ -25,10 +26,11 @@ interface AppShellProps {
    * 403 a cada minuto em nome de ninguém.
    */
   podeAtender: boolean;
+  zapitoAtivo?: boolean;
   children: ReactNode;
 }
 
-export function AppShell({ sidebarCollapsed, podeAtender, children }: AppShellProps) {
+export function AppShell({ sidebarCollapsed, podeAtender, zapitoAtivo = false, children }: AppShellProps) {
   useInboundMessageAlerts();
   useInboundCallAlerts();
   useCrmAlerts();
@@ -147,6 +149,7 @@ export function AppShell({ sidebarCollapsed, podeAtender, children }: AppShellPr
         lateral aparece, logo acima.
       */}
       <BarraInferior />
+      {zapitoAtivo && <ZapitoWidget />}
     </div>
   );
 }
