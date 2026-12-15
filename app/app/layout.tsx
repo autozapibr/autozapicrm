@@ -47,6 +47,7 @@ import { AtalhosDoMenuProvider } from "@/lib/branding/atalhos-contexto";
 import { IdiomaProvider } from "@/lib/i18n/IdiomaProvider";
 import { listarConexoesCaidas, type ConexaoCaida } from "@/lib/channels/health";
 import { VoiceCallProvider } from "@/components/voice/VoiceCallContext";
+import { resolverConfigZapito } from "@/lib/zapito/config";
 import { ProvedorDaOcupacaoDoRodape } from "@/lib/ui/rodape-ocupado";
 import { acessoFoiRevogado } from "@/lib/auth/vinculo-revogado";
 
@@ -98,6 +99,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // render, no MESMO `Promise.all` de cada ramo abaixo — nunca em fila. A leitura
   // é memoizada por 30 s e nunca rejeita (`lib/branding/atalhos-do-menu-leitura.ts`).
   let atalhos: AtalhoDoMenu[] = [];
+  let zapitoAtivo = false;
 
   if (activeOrg) {
     const admin = createAdminClient();
@@ -195,6 +197,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     conexoesCaidas = conexoes;
     enrolled = isEnrolled;
     needsMfaGate = mfaRequired;
+    zapitoAtivo = resolverConfigZapito(orgRow?.settings).enabled;
 
     // Suspensão ANTES de onboarding: a org suspensa que nunca terminou o
     // onboarding ia para `/onboarding` e escapava da tela da suspensão.
@@ -379,6 +382,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <AppShell
           sidebarCollapsed={collapsed}
           podeAtender={Boolean(activeOrg && roleAtLeast(activeOrg.role, "agent"))}
+          zapitoAtivo={zapitoAtivo}
         >
           {children}
         </AppShell>

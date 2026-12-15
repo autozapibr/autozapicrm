@@ -1,4 +1,6 @@
 import { CardDeAgencia } from "@/components/admin/tenants/CardDeAgencia";
+import { CardDoZapito } from "@/components/admin/tenants/CardDoZapito";
+import { resolverConfigZapito, ZAPITO_CONFIG_PADRAO } from "@/lib/zapito/config";
 import { requirePlatformAdmin } from "@/lib/auth/requirePlatformAdmin";
 import { z } from "zod";
 
@@ -25,15 +27,21 @@ interface TenantDetailPageProps {
 
 export default async function TenantDetailPage({ params }: TenantDetailPageProps) {
   const { id } = await params;
-  const [cobranca, iaDoMolde, ctx, agencia] = await Promise.all([
+  const [cobranca, iaDoMolde, ctx, agencia, zapitoConfig] = await Promise.all([
     lerCobrancaDoTenant(id),
     lerIaDoMolde(id),
     requirePlatformAdmin(),
     lerAgenciaDoTenant(id),
+    lerConfigZapitoDoTenant(id),
   ]);
   return (
     <div className="space-y-6">
       <TenantOverviewClient id={id} cobrancaLigada={cobranca !== null} />
+      <CardDoZapito
+        organizationId={id}
+        inicial={zapitoConfig}
+        podeEditar={ctx.platformAdmin.scope === "full"}
+      />
       {agencia && (
         <CardDeAgencia
           organizationId={id}
@@ -46,6 +54,23 @@ export default async function TenantDetailPage({ params }: TenantDetailPageProps
       {cobranca && <CardDeCobranca orgId={id} {...cobranca} />}
     </div>
   );
+}
+
+/** Lê `organizations.settings.zapito` sem nunca derrubar o detalhe do tenant. */
+async function lerConfigZapitoDoTenant(orgId: string) {
+  if (!z.string().uuid().safeParse(orgId).success) return ZAPITO_CONFIG_PADRAO;
+  try {
+    const admin = createAdminClient();
+    const { data, error } = await admin
+      .from("organizations")
+      .select("settings")
+      .eq("id", orgId)
+      .maybeSingle();
+    if (error || !data) return ZAPITO_CONFIG_PADRAO;
+    return resolverConfigZapito(data.settings);
+  } catch {
+    return ZAPITO_CONFIG_PADRAO;
+  }
 }
 
 /** `null` com o módulo `agencias` desligado (doc 321): o card nem é lido. */

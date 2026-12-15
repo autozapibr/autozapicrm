@@ -1832,6 +1832,11 @@ export const AUDIT_ACTIONS = [
   // #4916 F3: o "Testar proxy" que PASSOU — grava a medição no canal e usou a
   // credencial guardada. Metadata: servidor, esquema e IP medido; nunca a senha.
   "channel.proxy_tested",
+  // Assistente Zapito: liberação de capacidades por tenant pelo super-admin e
+  // aprovação/recusa de ações propostas pelo assistente.
+  "admin.tenant.zapito_updated",
+  "zapito.proposal_approved",
+  "zapito.proposal_rejected",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */

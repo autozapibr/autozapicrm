@@ -1,0 +1,587 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { toast } from "sonner";
+import {
+  ClockCounterClockwise,
+  PaperPlaneTilt,
+  Plus,
+  Sparkle,
+  X,
+} from "@/lib/ui/icons";
+
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { useT } from "@/hooks/i18n/useT";
+import { apiClient } from "@/lib/api/client";
+import { cn } from "@/lib/utils";
+import type { ZapitoTenantConfig } from "@/lib/zapito/config";
+import type {
+  ZapitoConversationRow,
+  ZapitoProposalRow,
+} from "@/lib/zapito/persistencia";
+
+import { ZapitoAvatar } from "./ZapitoAvatar";
+import { ZapitoProposalCard } from "./ZapitoProposalCard";
+
+interface UiMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  feedback?: "up" | "down" | null;
+  toolsUsed?: string[];
+  createdAt?: string;
+}
+
+interface ConversationsResponse {
+  persistence_ready: boolean;
+  provider_configured: boolean;
+  config: ZapitoTenantConfig;
+  conversations: ZapitoConversationRow[];
+  pending_proposals: ZapitoProposalRow[];
+}
+
+interface ConversationDetailResponse {
+  conversation: ZapitoConversationRow;
+  messages: Array<{
+    id: string;
+    role: "user" | "assistant" | "system";
+    content: string;
+    feedback: "up" | "down" | null;
+    tool_calls: unknown;
+    created_at: string;
+  }>;
+  proposals: ZapitoProposalRow[];
+}
+
+interface ChatResponse {
+  conversation_id: string | null;
+  persistence_ready: boolean;
+  message: {
+    id: string;
+    role: "assistant";
+    content: string;
+    tools_used?: string[];
+    created_at: string;
+  };
+  proposals: ZapitoProposalRow[];
+}
+
+function renderInlineMarkdown(text: string) {
+  const tokens: Array<{ type: "text" | "link" | "bold" | "code"; value: string; href?: string }> = [];
+  const regex = /\[([^\]]+)\]\((\/app\/[^\s)]+)\)|\*\*([^*]+)\*\*|`([^`]+)`/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push({ type: "text", value: text.slice(lastIndex, match.index) });
+    }
+    if (match[1] && match[2]) {
+      tokens.push({ type: "link", value: match[1], href: match[2] });
+    } else if (match[3]) {
+      tokens.push({ type: "bold", value: match[3] });
+    } else if (match[4]) {
+      tokens.push({ type: "code", value: match[4] });
+    }
+    lastIndex = regex.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    tokens.push({ type: "text", value: text.slice(lastIndex) });
+  }
+
+  return tokens.map((tok, idx) => {
+    if (tok.type === "link" && tok.href) {
+      return (
+        <Link key={idx} href={tok.href} className="font-medium text-primary underline underline-offset-2">
+          {tok.value}
+        </Link>
+      );
+    }
+    if (tok.type === "bold") {
+      return <strong key={idx}>{tok.value}</strong>;
+    }
+    if (tok.type === "code") {
+      return (
+        <code key={idx} className="rounded bg-muted px-1 py-0.5 text-[11px]">
+          {tok.value}
+        </code>
+      );
+    }
+    return <span key={idx}>{tok.value}</span>;
+  });
+}
+
+export function ZapitoWidget() {
+  const t = useT();
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [loadingList, setLoadingList] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
+  const [input, setInput] = useState("");
+
+  const [persistenceReady, setPersistenceReady] = useState(true);
+  const [providerConfigured, setProviderConfigured] = useState(true);
+  const [conversations, setConversations] = useState<ZapitoConversationRow[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<UiMessage[]>([]);
+  const [proposals, setProposals] = useState<ZapitoProposalRow[]>([]);
+  const [pendingBadgeCount, setPendingBadgeCount] = useState(0);
+
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const seqRef = useRef(0);
+
+  const sugestoes = useMemo(() => {
+    if (pathname?.startsWith("/app/kanban") || pathname?.startsWith("/app/leads")) {
+      return [
+        t("Resuma meus negócios abertos por funil"),
+        t("Me dê ideias de etapas para aumentar conversão"),
+        t("Como configuro regras automáticas no funil?"),
+      ];
+    }
+    if (pathname?.startsWith("/app/ai")) {
+      return [
+        t("Quais agentes de IA estão ativos agora?"),
+        t("Como melhorar o atendimento e a base de conhecimento?"),
+        t("O que está liberado na minha conta hoje?"),
+      ];
+    }
+    return [
+      t("Faça um resumo do meu CRM agora"),
+      t("O que consigo fazer nesta conta?"),
+      t("Me ajude a configurar meu atendimento passo a passo"),
+    ];
+  }, [pathname, t]);
+
+  const carregarLista = useCallback(async () => {
+    setLoadingList(true);
+    try {
+      const res = await apiClient.get<ConversationsResponse>("/api/v1/zapito/conversations");
+      setPersistenceReady(res.persistence_ready);
+      setProviderConfigured(res.provider_configured);
+      setConversations(res.conversations);
+      setPendingBadgeCount(res.pending_proposals.length);
+    } catch {
+      // Falha silenciosa ao abrir; usuário pode tentar enviar mensagem normalmente.
+    } finally {
+      setLoadingList(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, proposals.length, open]);
+
+  function toggleOpen() {
+    setOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        void carregarLista();
+      }
+      return next;
+    });
+  }
+
+  async function abrirConversa(conversationId: string) {
+    setShowHistory(false);
+    try {
+      const res = await apiClient.get<ConversationDetailResponse>(
+        `/api/v1/zapito/conversations/${conversationId}`,
+      );
+      setActiveConversationId(res.conversation.id);
+      setMessages(
+        res.messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          feedback: m.feedback,
+          toolsUsed: Array.isArray(m.tool_calls) ? (m.tool_calls as string[]) : undefined,
+          createdAt: m.created_at,
+        })),
+      );
+      setProposals(res.proposals);
+    } catch {
+      toast.error(t("Não foi possível carregar essa conversa."));
+    }
+  }
+
+  function novaConversa() {
+    setActiveConversationId(null);
+    setMessages([]);
+    setProposals([]);
+    setShowHistory(false);
+  }
+
+  async function enviarMensagem(textoRaw?: string) {
+    const texto = (textoRaw ?? input).trim();
+    if (!texto || sending) return;
+
+    seqRef.current += 1;
+    const tempUserId = `temp-user-${seqRef.current}`;
+    const userMsg: UiMessage = { id: tempUserId, role: "user", content: texto };
+    const nextHistory = messages
+      .filter((m): m is UiMessage & { role: "user" | "assistant" } =>
+        m.role === "user" || m.role === "assistant",
+      )
+      .slice(-10)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    setMessages((prev) => [...prev, userMsg]);
+    if (!textoRaw) setInput("");
+    setSending(true);
+
+    try {
+      const res = await apiClient.post<ChatResponse>(
+        "/api/v1/zapito/chat",
+        {
+          ...(activeConversationId ? { conversation_id: activeConversationId } : {}),
+          message: texto,
+          current_path: pathname ?? undefined,
+          ...(!persistenceReady ? { history: nextHistory } : {}),
+        },
+        { timeoutMs: 60_000 },
+      );
+
+      setPersistenceReady(res.persistence_ready);
+      if (res.conversation_id) {
+        setActiveConversationId(res.conversation_id);
+      }
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: res.message.id,
+          role: "assistant",
+          content: res.message.content,
+          toolsUsed: res.message.tools_used,
+          createdAt: res.message.created_at,
+        },
+      ]);
+      if (res.proposals.length > 0) {
+        setProposals((prev) => [...prev, ...res.proposals]);
+        setPendingBadgeCount((c) => c + res.proposals.length);
+      }
+      void carregarLista();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t("Não foi possível falar com o Zapito.");
+      toast.error(msg);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${seqRef.current}`,
+          role: "system",
+          content: msg,
+        },
+      ]);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    void enviarMensagem();
+  }
+
+  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void enviarMensagem();
+    }
+  }
+
+  async function aprovarProposta(proposalId: string) {
+    setBusyProposalId(proposalId);
+    try {
+      const res = await apiClient.post<{ proposal: ZapitoProposalRow; resource_url: string }>(
+        `/api/v1/zapito/proposals/${proposalId}/approve`,
+        {},
+        { timeoutMs: 30_000 },
+      );
+      setProposals((prev) => prev.map((p) => (p.id === proposalId ? res.proposal : p)));
+      setPendingBadgeCount((c) => Math.max(0, c - 1));
+      toast.success(t("Ação aprovada e executada."));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("Falha ao executar proposta."));
+    } finally {
+      setBusyProposalId(null);
+    }
+  }
+
+  async function recusarProposta(proposalId: string) {
+    setBusyProposalId(proposalId);
+    try {
+      const res = await apiClient.post<{ proposal: ZapitoProposalRow }>(
+        `/api/v1/zapito/proposals/${proposalId}/reject`,
+        {},
+      );
+      setProposals((prev) => prev.map((p) => (p.id === proposalId ? res.proposal : p)));
+      setPendingBadgeCount((c) => Math.max(0, c - 1));
+      toast.info(t("Proposta recusada."));
+    } catch {
+      toast.error(t("Não foi possível recusar a proposta."));
+    } finally {
+      setBusyProposalId(null);
+    }
+  }
+
+  async function enviarFeedback(messageId: string, feedback: "up" | "down") {
+    setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, feedback } : m)));
+    try {
+      await apiClient.post(`/api/v1/zapito/messages/${messageId}/feedback`, { feedback });
+    } catch {
+      // Não interrompe a leitura se o feedback falhar.
+    }
+  }
+
+  return (
+    <div
+      className="fixed right-4 z-40 sm:right-6"
+      style={{ bottom: "calc(var(--rodape-ocupado, 0px) + 1rem)" }}
+    >
+      {open && (
+        <section
+          aria-label={t("Assistente Zapito")}
+          className="mb-3 flex h-[min(600px,78dvh)] w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border bg-background shadow-2xl sm:w-[420px]"
+        >
+          <header className="flex items-center justify-between gap-2 border-b bg-card px-4 py-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <ZapitoAvatar size="sm" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-foreground">{t("Zapito")}</p>
+                <p className="truncate text-[11px] text-muted-foreground">
+                  {t("Assistente inteligente do CRM")}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                title={t("Nova conversa")}
+                onClick={novaConversa}
+              >
+                <Plus className="h-4 w-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                title={t("Histórico de conversas")}
+                onClick={() => setShowHistory((v) => !v)}
+              >
+                <ClockCounterClockwise className="h-4 w-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                title={t("Fechar Zapito")}
+                onClick={() => setOpen(false)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+          </header>
+
+          {!providerConfigured && (
+            <div className="border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
+              {t("Provedor Opencode-GO não configurado no ambiente.")}
+            </div>
+          )}
+
+          {!persistenceReady && (
+            <div className="border-b bg-muted/60 px-4 py-1.5 text-[11px] text-muted-foreground">
+              {t("Modo consulta ativo: histórico salvo após aplicar a migration no banco.")}
+            </div>
+          )}
+
+          {showHistory ? (
+            <div className="flex-1 space-y-2 overflow-y-auto p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {t("Conversas recentes")}
+              </p>
+              {loadingList ? (
+                <p className="text-xs text-muted-foreground">{t("Carregando…")}</p>
+              ) : conversations.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("Nenhuma conversa salva ainda.")}
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {conversations.map((conv) => (
+                    <button
+                      key={conv.id}
+                      type="button"
+                      onClick={() => void abrirConversa(conv.id)}
+                      className={cn(
+                        "flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition hover:bg-muted/60",
+                        conv.id === activeConversationId && "border-primary bg-primary/5",
+                      )}
+                    >
+                      <span className="truncate font-medium">{conv.title}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              {messages.length === 0 && (
+                <div className="space-y-3 rounded-xl border bg-muted/20 p-3.5">
+                  <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                    <Sparkle className="h-4 w-4 text-primary" />
+                    <span>{t("Como posso ajudar você hoje?")}</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    {t(
+                      "Consulto seus dados do CRM em tempo real, explico qualquer recurso liberado para sua conta e proponho ações com a sua aprovação.",
+                    )}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sugestoes.map((sugestao) => (
+                      <button
+                        key={sugestao}
+                        type="button"
+                        onClick={() => void enviarMensagem(sugestao)}
+                        className="rounded-full border bg-background px-2.5 py-1 text-left text-[11px] text-foreground transition hover:border-primary/50 hover:bg-primary/5"
+                      >
+                        {sugestao}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={cn(
+                    "flex flex-col gap-1",
+                    msg.role === "user" ? "items-end" : "items-start",
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed",
+                      msg.role === "user"
+                        ? "bg-primary text-primary-foreground"
+                        : msg.role === "system"
+                          ? "border border-destructive/40 bg-destructive/10 text-destructive"
+                          : "border bg-card text-foreground",
+                    )}
+                  >
+                    {msg.role === "assistant"
+                      ? renderInlineMarkdown(msg.content)
+                      : msg.content}
+                  </div>
+
+                  {msg.role === "assistant" && (
+                    <div className="flex items-center gap-2 px-1 text-[10px] text-muted-foreground">
+                      {msg.toolsUsed && msg.toolsUsed.length > 0 && (
+                        <span>
+                          {t("Consultas")}: {msg.toolsUsed.length}
+                        </span>
+                      )}
+                      {persistenceReady && !msg.id.startsWith("temp-") && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label={t("Resposta útil")}
+                            onClick={() => void enviarFeedback(msg.id, "up")}
+                            className={cn(
+                              "rounded p-0.5 hover:bg-muted",
+                              msg.feedback === "up" && "text-primary",
+                            )}
+                          >
+                            <span aria-hidden="true">👍</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={t("Resposta não ajudou")}
+                            onClick={() => void enviarFeedback(msg.id, "down")}
+                            className={cn(
+                              "rounded p-0.5 hover:bg-muted",
+                              msg.feedback === "down" && "text-destructive",
+                            )}
+                          >
+                            <span aria-hidden="true">👎</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {proposals.map((prop) => (
+                <ZapitoProposalCard
+                  key={prop.id}
+                  proposal={prop}
+                  busy={busyProposalId === prop.id}
+                  onApprove={(id) => void aprovarProposta(id)}
+                  onReject={(id) => void recusarProposta(id)}
+                />
+              ))}
+
+              {sending && (
+                <div className="inline-flex items-center gap-2 rounded-2xl border bg-card px-3.5 py-2 text-xs text-muted-foreground">
+                  <span>{t("Zapito está pensando…")}</span>
+                </div>
+              )}
+
+              <div ref={endRef} />
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="border-t bg-card p-3">
+            <div className="flex items-end gap-2">
+              <Textarea
+                rows={2}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={t("Pergunte ao Zapito sobre seus dados ou peça ajuda…")}
+                disabled={sending}
+                className="min-h-[44px] max-h-28 resize-none text-xs"
+              />
+              <Button
+                type="submit"
+                size="icon"
+                disabled={sending || !input.trim()}
+                aria-label={t("Enviar mensagem para o Zapito")}
+                className="h-10 w-10 shrink-0"
+              >
+                <PaperPlaneTilt className="h-4 w-4" />
+              </Button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      <button
+        type="button"
+        onClick={toggleOpen}
+        aria-label={open ? t("Fechar Zapito") : t("Abrir Zapito")}
+        className="group relative flex items-center gap-2 rounded-full border border-primary/30 bg-background/95 p-1 pr-3 shadow-lg backdrop-blur transition hover:scale-[1.02] hover:border-primary"
+      >
+        <ZapitoAvatar size="md" />
+        <span className="hidden text-xs font-semibold text-foreground sm:inline">
+          {t("Zapito")}
+        </span>
+        {pendingBadgeCount > 0 && (
+          <span className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
+            {pendingBadgeCount}
+          </span>
+        )}
+      </button>
+    </div>
+  );
+}
