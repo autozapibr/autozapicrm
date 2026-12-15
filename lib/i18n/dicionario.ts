@@ -24931,6 +24931,7 @@ export const DICIONARIO: Traducoes = {
   "Pergunte ao Zapito sobre seus dados ou peça ajuda…": { es: "Pregunta a Zapito sobre tus datos o pide ayuda…" },
   "Enviar mensagem para o Zapito": { es: "Enviar mensaje a Zapito" },
   "Abrir Zapito": { es: "Abrir Zapito" },
+  "Olá! Sou Zapito, seu assessor para te auxiliar em tudo que precisar aqui no AutoZapiCRM.": { es: "¡Hola! Soy Zapito, tu asesor para ayudarte en todo lo que necesites aquí en AutoZapiCRM." },
 };
 
 /**

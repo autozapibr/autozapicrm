@@ -160,11 +160,12 @@ export function ZapitoWidget() {
   const carregarLista = useCallback(async () => {
     setLoadingList(true);
     try {
-      const res = await apiClient.get<ConversationsResponse>("/api/v1/zapito/conversations");
-      setPersistenceReady(res.persistence_ready);
-      setProviderConfigured(res.provider_configured);
-      setConversations(res.conversations);
-      setPendingBadgeCount(res.pending_proposals.length);
+      const res = await apiClient.get<{ data: ConversationsResponse }>("/api/v1/zapito/conversations");
+      const payload = res.data;
+      setPersistenceReady(payload.persistence_ready);
+      setProviderConfigured(payload.provider_configured);
+      setConversations(payload.conversations);
+      setPendingBadgeCount(payload.pending_proposals.length);
     } catch {
       // Falha silenciosa ao abrir; usuário pode tentar enviar mensagem normalmente.
     } finally {
@@ -189,12 +190,13 @@ export function ZapitoWidget() {
   async function abrirConversa(conversationId: string) {
     setShowHistory(false);
     try {
-      const res = await apiClient.get<ConversationDetailResponse>(
+      const res = await apiClient.get<{ data: ConversationDetailResponse }>(
         `/api/v1/zapito/conversations/${conversationId}`,
       );
-      setActiveConversationId(res.conversation.id);
+      const payload = res.data;
+      setActiveConversationId(payload.conversation.id);
       setMessages(
-        res.messages.map((m) => ({
+        payload.messages.map((m) => ({
           id: m.id,
           role: m.role,
           content: m.content,
@@ -203,7 +205,7 @@ export function ZapitoWidget() {
           createdAt: m.created_at,
         })),
       );
-      setProposals(res.proposals);
+      setProposals(payload.proposals);
     } catch {
       toast.error(t("Não foi possível carregar essa conversa."));
     }
@@ -235,7 +237,7 @@ export function ZapitoWidget() {
     setSending(true);
 
     try {
-      const res = await apiClient.post<ChatResponse>(
+      const res = await apiClient.post<{ data: ChatResponse }>(
         "/api/v1/zapito/chat",
         {
           ...(activeConversationId ? { conversation_id: activeConversationId } : {}),
@@ -245,24 +247,25 @@ export function ZapitoWidget() {
         },
         { timeoutMs: 60_000 },
       );
+      const payload = res.data;
 
-      setPersistenceReady(res.persistence_ready);
-      if (res.conversation_id) {
-        setActiveConversationId(res.conversation_id);
+      setPersistenceReady(payload.persistence_ready);
+      if (payload.conversation_id) {
+        setActiveConversationId(payload.conversation_id);
       }
       setMessages((prev) => [
         ...prev,
         {
-          id: res.message.id,
+          id: payload.message.id,
           role: "assistant",
-          content: res.message.content,
-          toolsUsed: res.message.tools_used,
-          createdAt: res.message.created_at,
+          content: payload.message.content,
+          toolsUsed: payload.message.tools_used,
+          createdAt: payload.message.created_at,
         },
       ]);
-      if (res.proposals.length > 0) {
-        setProposals((prev) => [...prev, ...res.proposals]);
-        setPendingBadgeCount((c) => c + res.proposals.length);
+      if (payload.proposals.length > 0) {
+        setProposals((prev) => [...prev, ...payload.proposals]);
+        setPendingBadgeCount((c) => c + payload.proposals.length);
       }
       void carregarLista();
     } catch (err) {
@@ -296,12 +299,13 @@ export function ZapitoWidget() {
   async function aprovarProposta(proposalId: string) {
     setBusyProposalId(proposalId);
     try {
-      const res = await apiClient.post<{ proposal: ZapitoProposalRow; resource_url: string }>(
+      const res = await apiClient.post<{ data: { proposal: ZapitoProposalRow; resource_url: string } }>(
         `/api/v1/zapito/proposals/${proposalId}/approve`,
         {},
         { timeoutMs: 30_000 },
       );
-      setProposals((prev) => prev.map((p) => (p.id === proposalId ? res.proposal : p)));
+      const payload = res.data;
+      setProposals((prev) => prev.map((p) => (p.id === proposalId ? payload.proposal : p)));
       setPendingBadgeCount((c) => Math.max(0, c - 1));
       toast.success(t("Ação aprovada e executada."));
     } catch (err) {
@@ -314,11 +318,12 @@ export function ZapitoWidget() {
   async function recusarProposta(proposalId: string) {
     setBusyProposalId(proposalId);
     try {
-      const res = await apiClient.post<{ proposal: ZapitoProposalRow }>(
+      const res = await apiClient.post<{ data: { proposal: ZapitoProposalRow } }>(
         `/api/v1/zapito/proposals/${proposalId}/reject`,
         {},
       );
-      setProposals((prev) => prev.map((p) => (p.id === proposalId ? res.proposal : p)));
+      const payload = res.data;
+      setProposals((prev) => prev.map((p) => (p.id === proposalId ? payload.proposal : p)));
       setPendingBadgeCount((c) => Math.max(0, c - 1));
       toast.info(t("Proposta recusada."));
     } catch {
@@ -566,22 +571,38 @@ export function ZapitoWidget() {
         </section>
       )}
 
-      <button
-        type="button"
-        onClick={toggleOpen}
-        aria-label={open ? t("Fechar Zapito") : t("Abrir Zapito")}
-        className="group relative flex items-center gap-2 rounded-full border border-primary/30 bg-background/95 p-1 pr-3 shadow-lg backdrop-blur transition hover:scale-[1.02] hover:border-primary"
-      >
-        <ZapitoAvatar size="md" />
-        <span className="hidden text-xs font-semibold text-foreground sm:inline">
-          {t("Zapito")}
-        </span>
-        {pendingBadgeCount > 0 && (
-          <span className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
-            {pendingBadgeCount}
-          </span>
+      <div className="group relative flex justify-end">
+        {!open && (
+          <div
+            role="tooltip"
+            className="pointer-events-none absolute right-0 bottom-full mb-2.5 w-64 translate-y-1 rounded-2xl border border-primary/25 bg-popover px-3.5 py-2.5 text-xs leading-relaxed text-popover-foreground opacity-0 shadow-xl transition-all duration-200 ease-out group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100"
+          >
+            <p>
+              {t(
+                "Olá! Sou Zapito, seu assessor para te auxiliar em tudo que precisar aqui no AutoZapiCRM.",
+              )}
+            </p>
+            <span
+              aria-hidden="true"
+              className="absolute right-5 -bottom-1.5 h-3 w-3 rotate-45 border-r border-b border-primary/25 bg-popover"
+            />
+          </div>
         )}
-      </button>
+
+        <button
+          type="button"
+          onClick={toggleOpen}
+          aria-label={open ? t("Fechar Zapito") : t("Abrir Zapito")}
+          className="relative flex h-14 w-14 items-center justify-center rounded-full border border-primary/35 bg-background/95 p-0.5 shadow-lg backdrop-blur transition duration-200 hover:scale-105 hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <ZapitoAvatar size="lg" className="h-full w-full border-0 ring-0" />
+          {pendingBadgeCount > 0 && (
+            <span className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
+              {pendingBadgeCount}
+            </span>
+          )}
+        </button>
+      </div>
     </div>
   );
 }

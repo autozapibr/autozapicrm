@@ -25,15 +25,19 @@ export function isZapitoProviderConfigured(): boolean {
   );
 }
 
-export function resolveZapitoModel(): ResolvedZapitoModel | null {
+export function resolveZapitoModel(opts?: { sessionId?: string }): ResolvedZapitoModel | null {
   const apiKey = env.OPENCODE_GO_API_KEY.trim();
   const baseURL = env.OPENCODE_GO_URL_BASE.trim().replace(/\/+$/, "");
   if (!apiKey || !baseURL) return null;
 
   const modelId = env.OPENCODE_GO_MODEL.trim() || DEFAULT_ZAPITO_MODEL;
+  const sessionId = opts?.sessionId?.trim() || "zapito-session";
   const provider = createOpenAI({
     apiKey,
     baseURL,
+    headers: {
+      "x-opencode-session": sessionId,
+    },
   });
 
   return {

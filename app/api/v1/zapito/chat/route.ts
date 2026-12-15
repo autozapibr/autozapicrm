@@ -18,7 +18,7 @@ import {
   type ZapitoProposalRow,
 } from "@/lib/zapito/persistencia";
 import { criarToolsDeProposta } from "@/lib/zapito/propostas";
-import { resolveZapitoModel } from "@/lib/zapito/provider";
+import { isZapitoProviderConfigured, resolveZapitoModel } from "@/lib/zapito/provider";
 import { criarToolsDeLeitura } from "@/lib/zapito/tools-leitura";
 
 export const dynamic = "force-dynamic";
@@ -73,8 +73,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     });
   }
 
-  const resolvedModel = resolveZapitoModel();
-  if (!resolvedModel) {
+  if (!isZapitoProviderConfigured()) {
     return fail(
       "upstream_unavailable",
       "Provedor do Zapito (Opencode-GO) ainda não está configurado no ambiente.",
@@ -111,6 +110,18 @@ export async function POST(req: NextRequest): Promise<Response> {
     });
     persistenceReady = created.persistenceReady;
     conversationId = created.conversation?.id ?? null;
+  }
+
+  const resolvedModel = resolveZapitoModel({
+    sessionId: conversationId ?? `zapito-${org.orgId}-${user.id}`,
+  });
+  if (!resolvedModel) {
+    return fail(
+      "upstream_unavailable",
+      "Provedor do Zapito (Opencode-GO) ainda não está configurado no ambiente.",
+      503,
+      { requestId },
+    );
   }
 
   if (!persistenceReady && parsed.data.history) {

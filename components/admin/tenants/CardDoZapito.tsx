@@ -104,11 +104,11 @@ export function CardDoZapito({
     event.preventDefault();
     setSalvando(true);
     try {
-      const res = await apiClient.patch<{ config: ZapitoTenantConfig }>(
+      const res = await apiClient.patch<{ data: { config: ZapitoTenantConfig } }>(
         `/api/v1/admin/tenants/${organizationId}/zapito`,
         config,
       );
-      setConfig(res.config);
+      setConfig(res.data.config);
       toast.success(t("Configuração do Zapito salva."));
       router.refresh();
     } catch {
