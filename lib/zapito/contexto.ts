@@ -79,7 +79,7 @@ export async function carregarContextoZapito(
   const admin = input.adminClient ?? createAdminClient();
 
   const [orgRes, modulos, telefonia, conectados] = await Promise.all([
-    admin.from("organizations").select("display_name, name, settings").eq("id", input.orgId).maybeSingle(),
+    admin.from("organizations").select("display_name, settings").eq("id", input.orgId).maybeSingle(),
     modulosLigados(admin, input.orgId),
     telefoniaEmUso(admin, input.orgId),
     modulosNaTela(input.orgId, input.locale ? { locale: input.locale } : {}),
@@ -95,8 +95,7 @@ export async function carregarContextoZapito(
   const settings = orgRes.data?.settings ?? null;
   const resolvedOrgName =
     input.orgName?.trim() ||
-    (orgRes.data as { display_name?: string | null; name?: string | null } | null)?.display_name?.trim() ||
-    (orgRes.data as { name?: string | null } | null)?.name?.trim() ||
+    (orgRes.data as { display_name?: string | null } | null)?.display_name?.trim() ||
     "Organização";
   const zapitoConfig = resolverConfigZapito(settings);
   const capacidades = capacidadesLigadas(settings, modulos, telefonia);
