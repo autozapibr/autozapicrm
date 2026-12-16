@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { NextRequest } from "next/server";
-import { generateText, stepCountIs, streamText } from "ai";
+import { generateText, stepCountIs, streamText, type ModelMessage } from "ai";
 import { z } from "zod";
 
 import { fail, ok } from "@/lib/api/wrappers";
@@ -8,6 +8,11 @@ import { requireRole } from "@/lib/auth/require-role";
 import { requireSupportWrite } from "@/lib/impersonate/support";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  processarAnexosZapito,
+  ZAPITO_MAX_ATTACHMENTS,
+  zapitoAttachmentSchema,
+} from "@/lib/zapito/anexos";
 import {
   carregarContextoZapito,
   formatarContextoTelaParaPrompt,
@@ -28,21 +33,26 @@ import { criarToolsDeLeitura } from "@/lib/zapito/tools-leitura";
 
 export const dynamic = "force-dynamic";
 
-const chatBodySchema = z.object({
-  conversation_id: z.string().uuid().optional(),
-  message: z.string().trim().min(1, "Digite uma mensagem.").max(4000),
-  current_path: z.string().max(240).optional(),
-  stream: z.boolean().optional().default(false),
-  history: z
-    .array(
-      z.object({
-        role: z.enum(["user", "assistant"]),
-        content: z.string().max(8000),
-      }),
-    )
-    .max(20)
-    .optional(),
-});
+const chatBodySchema = z
+  .object({
+    conversation_id: z.string().uuid().optional(),
+    message: z.string().trim().max(4000).optional().default(""),
+    attachments: z.array(zapitoAttachmentSchema).max(ZAPITO_MAX_ATTACHMENTS).optional().default([]),
+    current_path: z.string().max(240).optional(),
+    stream: z.boolean().optional().default(false),
+    history: z
+      .array(
+        z.object({
+          role: z.enum(["user", "assistant"]),
+          content: z.string().max(8000),
+        }),
+      )
+      .max(20)
+      .optional(),
+  })
+  .refine((d) => d.message.length > 0 || d.attachments.length > 0, {
+    message: "Digite uma mensagem ou envie um anexo.",
+  });
 
 interface RawUsageShape {
   inputTokens?: number;
@@ -152,6 +162,35 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
   }
 
+  const textoDigitado = parsed.data.message;
+  let anexosProcessados = {
+    pdfTextBlocks: [] as string[],
+    imageParts: [] as Array<{
+      type: "image";
+      image: Uint8Array;
+      mediaType: "image/png" | "image/jpeg" | "image/webp";
+    }>,
+    attachmentNames: [] as string[],
+  };
+  if (parsed.data.attachments.length > 0) {
+    try {
+      anexosProcessados = await processarAnexosZapito(parsed.data.attachments);
+    } catch (err) {
+      return fail(
+        "validation_failed",
+        err instanceof Error ? err.message : "Anexo inválido.",
+        422,
+        { requestId },
+      );
+    }
+  }
+
+  const tituloConversa =
+    textoDigitado ||
+    (anexosProcessados.attachmentNames.length > 0
+      ? `Anexos: ${anexosProcessados.attachmentNames.join(", ")}`
+      : "Nova conversa");
+
   let conversationId = parsed.data.conversation_id ?? null;
   let persistenceReady = true;
   let historyMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
@@ -176,7 +215,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     const created = await criarConversaZapito(admin, {
       organizationId: org.orgId,
       userId: user.id,
-      title: parsed.data.message.slice(0, 80),
+      title: tituloConversa.slice(0, 80),
     });
     persistenceReady = created.persistenceReady;
     conversationId = created.conversation?.id ?? null;
@@ -198,12 +237,21 @@ export async function POST(req: NextRequest): Promise<Response> {
     historyMessages = parsed.data.history.slice(-8);
   }
 
+  const textoPersistidoUsuario = [
+    textoDigitado || "Analise os anexos enviados.",
+    anexosProcessados.attachmentNames.length > 0
+      ? `[Anexos: ${anexosProcessados.attachmentNames.join(", ")}]`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
   if (persistenceReady && conversationId) {
     await salvarMensagemZapito(admin, {
       organizationId: org.orgId,
       conversationId,
       role: "user",
-      content: parsed.data.message,
+      content: textoPersistidoUsuario,
     });
   }
 
@@ -230,14 +278,28 @@ export async function POST(req: NextRequest): Promise<Response> {
     ctx.telasDisponiveis,
     parsed.data.current_path,
   );
-  const userMessageForModel = contextoTela
-    ? `${contextoTela}\n\n${parsed.data.message}`
-    : parsed.data.message;
+  const textoBaseUsuario =
+    textoDigitado ||
+    "Analise os anexos enviados. Se for PDF/documento, resuma ou proponha FAQs para a Base de Conhecimento se útil; se for print/erro de tela, diagnostique e oriente como resolver.";
+  const partesTextoPrompt = [
+    contextoTela,
+    textoBaseUsuario,
+    ...anexosProcessados.pdfTextBlocks,
+  ].filter((p): p is string => Boolean(p));
+  const userMessageForModel = partesTextoPrompt.join("\n\n");
 
-  const modelMessages = [
-    ...historyMessages,
-    { role: "user" as const, content: userMessageForModel },
-  ];
+  const ultimaMensagemUsuario: ModelMessage =
+    anexosProcessados.imageParts.length > 0
+      ? {
+          role: "user",
+          content: [
+            { type: "text", text: userMessageForModel },
+            ...anexosProcessados.imageParts,
+          ],
+        }
+      : { role: "user", content: userMessageForModel };
+
+  const modelMessages: ModelMessage[] = [...historyMessages, ultimaMensagemUsuario];
 
   const startedAt = Date.now();
 

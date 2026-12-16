@@ -24982,6 +24982,16 @@ export const DICIONARIO: Traducoes = {
   "Aprovar todas": { es: "Aprobar todas" },
   "Parar ditado por voz": { es: "Detener dictado por voz" },
   "Falar com o Zapito": { es: "Hablar con Zapito" },
+  "Você pode enviar no máximo 3 anexos por mensagem.": { es: "Puedes enviar un máximo de 3 adjuntos por mensaje." },
+  "Envie apenas imagens (PNG, JPEG, WebP) ou PDF.": { es: "Envía solo imágenes (PNG, JPEG, WebP) o PDF." },
+  "Cada anexo precisa ter no máximo 5 MB.": { es: "Cada adjunto debe pesar como máximo 5 MB." },
+  "Não foi possível ler o anexo selecionado.": { es: "No se pudo leer el adjunto seleccionado." },
+  "Analise os anexos enviados.": { es: "Analiza los adjuntos enviados." },
+  "Anexos": { es: "Adjuntos" },
+  "Remover anexo": { es: "Quitar adjunto" },
+  "Anexar imagem ou PDF": { es: "Adjuntar imagen o PDF" },
+  "Anexar print (PNG, JPEG, WebP) ou PDF": { es: "Adjuntar captura (PNG, JPEG, WebP) o PDF" },
+  "Pergunte ao Zapito, cole um print ou anexe um PDF…": { es: "Pregunta a Zapito, pega una captura o adjunta un PDF…" },
 };
 
 /**
