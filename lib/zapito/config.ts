@@ -32,11 +32,13 @@ export interface ZapitoCapacidadesMap {
 
 export interface ZapitoTenantConfig {
   enabled: boolean;
+  monthly_token_limit: number | null;
   capabilities: ZapitoCapacidadesMap;
 }
 
 export const ZAPITO_CONFIG_PADRAO: ZapitoTenantConfig = {
   enabled: true,
+  monthly_token_limit: null,
   capabilities: {
     consultas_banco: true,
     tutoria_ideias: true,
@@ -117,14 +119,23 @@ export const zapitoCapabilitiesSchema = z.object({
   operar_crm: z.boolean(),
 });
 
+export const monthlyTokenLimitSchema = z
+  .number()
+  .int()
+  .min(1000)
+  .max(500_000_000)
+  .nullable();
+
 export const zapitoTenantConfigSchema = z.object({
   enabled: z.boolean(),
+  monthly_token_limit: monthlyTokenLimitSchema.optional().default(null),
   capabilities: zapitoCapabilitiesSchema,
 });
 
 export const zapitoTenantPatchSchema = z
   .object({
     enabled: z.boolean().optional(),
+    monthly_token_limit: monthlyTokenLimitSchema.optional(),
     capabilities: zapitoCapabilitiesSchema.partial().optional(),
   })
   .strict();
@@ -146,11 +157,21 @@ export function resolverConfigZapito(settings: unknown): ZapitoTenantConfig {
   const raw = asRecord(root?.zapito);
   const rawCaps = asRecord(raw?.capabilities);
 
+  const rawLimit = raw?.monthly_token_limit;
+  const resolvedLimit =
+    typeof rawLimit === "number" &&
+    Number.isInteger(rawLimit) &&
+    rawLimit >= 1000 &&
+    rawLimit <= 500_000_000
+      ? rawLimit
+      : null;
+
   return {
     enabled:
       typeof raw?.enabled === "boolean"
         ? raw.enabled
         : ZAPITO_CONFIG_PADRAO.enabled,
+    monthly_token_limit: resolvedLimit,
     capabilities: {
       consultas_banco:
         typeof rawCaps?.consultas_banco === "boolean"
@@ -192,6 +213,10 @@ export function mesclarConfigZapitoEmSettings(
   const atual = resolverConfigZapito(root);
   const nextConfig: ZapitoTenantConfig = {
     enabled: patch.enabled ?? atual.enabled,
+    monthly_token_limit:
+      patch.monthly_token_limit !== undefined
+        ? patch.monthly_token_limit
+        : atual.monthly_token_limit,
     capabilities: {
       ...atual.capabilities,
       ...(patch.capabilities ?? {}),

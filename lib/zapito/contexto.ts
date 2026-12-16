@@ -73,6 +73,62 @@ export function mapearTelasDisponiveis(destinos: readonly NavDestination[]): Tel
   }));
 }
 
+function normalizarPathname(rawPath: string): string {
+  const withoutQuery = rawPath.split(/[?#]/, 1)[0] ?? "";
+  const trimmed = withoutQuery.trim();
+  if (!trimmed || trimmed === "/") return "/";
+  return trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
+}
+
+/**
+ * Resolve qual destino liberado de `telasDisponiveis` corresponde ao path atual
+ * do usuário (match exato ou prefixo mais específico).
+ */
+export function resolverTelaAtual(
+  telas: readonly TelaDisponivelZapito[],
+  currentPath?: string | null,
+): TelaDisponivelZapito | null {
+  if (!currentPath) return null;
+  const normalized = normalizarPathname(currentPath);
+  if (!normalized || normalized === "/") return null;
+
+  let melhorMatch: TelaDisponivelZapito | null = null;
+  let melhorLen = -1;
+
+  for (const tela of telas) {
+    const hrefNorm = normalizarPathname(tela.href);
+    if (!hrefNorm || hrefNorm === "/") continue;
+
+    if (normalized === hrefNorm) {
+      return tela;
+    }
+
+    if (normalized.startsWith(`${hrefNorm}/`) && hrefNorm.length > melhorLen) {
+      melhorMatch = tela;
+      melhorLen = hrefNorm.length;
+    }
+  }
+
+  return melhorMatch;
+}
+
+/**
+ * Formata a tela atual como prefixo na mensagem do usuário (mantendo o
+ * `systemPrompt` estável para prompt caching).
+ */
+export function formatarContextoTelaParaPrompt(
+  telas: readonly TelaDisponivelZapito[],
+  currentPath?: string | null,
+): string | null {
+  if (!currentPath?.trim()) return null;
+  const tela = resolverTelaAtual(telas, currentPath);
+  if (tela) {
+    return `[Tela atual: ${tela.label} (${tela.href}) — ${tela.description}]`;
+  }
+  const normalized = normalizarPathname(currentPath);
+  return normalized ? `[Tela atual: ${normalized}]` : null;
+}
+
 export async function carregarContextoZapito(
   input: CarregarContextoZapitoInput,
 ): Promise<ContextoZapito> {

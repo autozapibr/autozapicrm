@@ -14,6 +14,7 @@ describe("Zapito — configuração por tenant", () => {
 
     const def = resolverConfigZapito({});
     expect(def.enabled).toBe(true);
+    expect(def.monthly_token_limit).toBeNull();
     expect(def.capabilities.consultas_banco).toBe(true);
     expect(def.capabilities.tutoria_ideias).toBe(true);
     expect(def.capabilities.criar_funis).toBe(false);
@@ -34,15 +35,22 @@ describe("Zapito — configuração por tenant", () => {
     };
 
     const { nextSettings, nextConfig } = mesclarConfigZapitoEmSettings(original, {
+      monthly_token_limit: 250_000,
       capabilities: { criar_agentes: true },
     });
 
     expect(nextSettings.plan).toBe("pro");
     expect(nextSettings.branding).toEqual({ name: "Clínica Exemplo" });
     expect(nextConfig.enabled).toBe(true);
+    expect(nextConfig.monthly_token_limit).toBe(250_000);
     expect(nextConfig.capabilities.criar_funis).toBe(true);
     expect(nextConfig.capabilities.criar_agentes).toBe(true);
     expect(nextConfig.capabilities.criar_fluxos).toBe(false);
+
+    const { nextConfig: limpo } = mesclarConfigZapitoEmSettings(nextSettings, {
+      monthly_token_limit: null,
+    });
+    expect(limpo.monthly_token_limit).toBeNull();
   });
 });
 
