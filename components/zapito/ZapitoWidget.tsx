@@ -7,8 +7,11 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ChangeEvent,
+  type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
+  type PointerEvent,
 } from "react";
 import { usePathname } from "next/navigation";
 import { toast } from "sonner";
@@ -16,6 +19,7 @@ import {
   Check,
   ClockCounterClockwise,
   Microphone,
+  Paperclip,
   PaperPlaneTilt,
   Plus,
   Sparkle,
@@ -116,7 +120,106 @@ interface ChatResponse {
   proposals: ZapitoProposalRow[];
 }
 
+const ZAPITO_POS_KEY = "zapito_launcher_pos";
+const ZAPITO_POS_EVENT = "zapito-pos-change";
+const LAUNCHER_SIZE_PX = 64;
+const VIEWPORT_MARGIN_PX = 12;
+const MAX_ATTACHMENTS = 3;
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+const ALLOWED_MIME = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "application/pdf",
+]);
+
+type AttachmentMime = "image/png" | "image/jpeg" | "image/webp" | "application/pdf";
+
+interface PendingAttachment {
+  id: string;
+  name: string;
+  mime_type: AttachmentMime;
+  data_base64: string;
+}
+
+interface LauncherPos {
+  x: number;
+  y: number;
+}
+
 const noopSubscribe = () => () => {};
+
+function subscribePos(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("storage", callback);
+  window.addEventListener(ZAPITO_POS_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(ZAPITO_POS_EVENT, callback);
+  };
+}
+
+let cachedPosRaw: string | null | undefined;
+let cachedPosVal: LauncherPos | null = null;
+
+function getPosSnapshot(): LauncherPos | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(ZAPITO_POS_KEY);
+    if (raw === cachedPosRaw) return cachedPosVal;
+    cachedPosRaw = raw;
+    if (!raw) {
+      cachedPosVal = null;
+      return null;
+    }
+    const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
+    if (typeof parsed.x === "number" && typeof parsed.y === "number") {
+      cachedPosVal = { x: parsed.x, y: parsed.y };
+      return cachedPosVal;
+    }
+    cachedPosVal = null;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function clampLauncherPos(x: number, y: number): LauncherPos {
+  if (typeof window === "undefined") return { x, y };
+  const maxX = Math.max(VIEWPORT_MARGIN_PX, window.innerWidth - LAUNCHER_SIZE_PX - VIEWPORT_MARGIN_PX);
+  const maxY = Math.max(VIEWPORT_MARGIN_PX, window.innerHeight - LAUNCHER_SIZE_PX - VIEWPORT_MARGIN_PX);
+  return {
+    x: Math.min(Math.max(VIEWPORT_MARGIN_PX, Math.round(x)), maxX),
+    y: Math.min(Math.max(VIEWPORT_MARGIN_PX, Math.round(y)), maxY),
+  };
+}
+
+function savePos(pos: LauncherPos | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (pos) {
+      window.localStorage.setItem(ZAPITO_POS_KEY, JSON.stringify(pos));
+    } else {
+      window.localStorage.removeItem(ZAPITO_POS_KEY);
+    }
+    window.dispatchEvent(new Event(ZAPITO_POS_EVENT));
+  } catch {
+    // Storage indisponível não impede uso do widget.
+  }
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const base64 = result.includes(",") ? (result.split(",")[1] ?? "") : result;
+      resolve(base64);
+    };
+    reader.onerror = () => reject(new Error("Falha ao ler arquivo."));
+    reader.readAsDataURL(file);
+  });
+}
 
 function getVoiceSupportedSnapshot(): boolean {
   if (typeof window === "undefined") return false;
@@ -144,6 +247,9 @@ export function ZapitoWidget() {
   );
   const [listening, setListening] = useState(false);
   const [input, setInput] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
+  const savedPos = useSyncExternalStore(subscribePos, getPosSnapshot, () => null);
+  const [dragPos, setDragPos] = useState<LauncherPos | null>(null);
 
   const [persistenceReady, setPersistenceReady] = useState(true);
   const [providerConfigured, setProviderConfigured] = useState(true);
@@ -155,8 +261,34 @@ export function ZapitoWidget() {
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const seqRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const inputBeforeVoiceRef = useRef("");
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originLeft: number;
+    originTop: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
+
+  const effectivePos = dragPos ?? savedPos;
+
+  useEffect(() => {
+    const onResize = () => {
+      if (!savedPos) return;
+      const clamped = clampLauncherPos(savedPos.x, savedPos.y);
+      if (clamped.x !== savedPos.x || clamped.y !== savedPos.y) {
+        savePos(clamped);
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+    };
+  }, [savedPos]);
 
   useEffect(() => {
     return () => {
@@ -296,15 +428,89 @@ export function ZapitoWidget() {
     setShowHistory(false);
   }
 
+  async function adicionarArquivos(files: FileList | File[]) {
+    const lista = Array.from(files);
+    if (lista.length === 0) return;
+
+    const disponiveis = MAX_ATTACHMENTS - pendingAttachments.length;
+    if (disponiveis <= 0) {
+      toast.error(t("Você pode enviar no máximo 3 anexos por mensagem."));
+      return;
+    }
+
+    const selecionados = lista.slice(0, disponiveis);
+    const novos: PendingAttachment[] = [];
+
+    for (const file of selecionados) {
+      if (!ALLOWED_MIME.has(file.type)) {
+        toast.error(t("Envie apenas imagens (PNG, JPEG, WebP) ou PDF."));
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        toast.error(t("Cada anexo precisa ter no máximo 5 MB."));
+        continue;
+      }
+      try {
+        const data_base64 = await fileToBase64(file);
+        seqRef.current += 1;
+        novos.push({
+          id: `att-${seqRef.current}`,
+          name: file.name || "print.png",
+          mime_type: file.type as AttachmentMime,
+          data_base64,
+        });
+      } catch {
+        toast.error(t("Não foi possível ler o anexo selecionado."));
+      }
+    }
+
+    if (novos.length > 0) {
+      setPendingAttachments((prev) => [...prev, ...novos].slice(0, MAX_ATTACHMENTS));
+    }
+  }
+
+  function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    if (e.target.files) {
+      void adicionarArquivos(e.target.files);
+    }
+    e.target.value = "";
+  }
+
+  function handlePaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item && item.kind === "file" && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void adicionarArquivos(files);
+    }
+  }
+
   async function enviarMensagem(textoRaw?: string) {
     const texto = (textoRaw ?? input).trim();
-    if (!texto || sending) return;
+    const anexosEnvio = textoRaw ? [] : pendingAttachments;
+    if ((!texto && anexosEnvio.length === 0) || sending) return;
 
     seqRef.current += 1;
     const seq = seqRef.current;
     const tempUserId = `temp-user-${seq}`;
     const tempAssistantId = `temp-assistant-${seq}`;
-    const userMsg: UiMessage = { id: tempUserId, role: "user", content: texto };
+    const previewTexto = [
+      texto || t("Analise os anexos enviados."),
+      anexosEnvio.length > 0
+        ? `[${t("Anexos")}: ${anexosEnvio.map((a) => a.name).join(", ")}]`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const userMsg: UiMessage = { id: tempUserId, role: "user", content: previewTexto };
     const nextHistory = messages
       .filter((m): m is UiMessage & { role: "user" | "assistant" } =>
         m.role === "user" || m.role === "assistant",
@@ -313,7 +519,10 @@ export function ZapitoWidget() {
       .map((m) => ({ role: m.role, content: m.content }));
 
     setMessages((prev) => [...prev, userMsg]);
-    if (!textoRaw) setInput("");
+    if (!textoRaw) {
+      setInput("");
+      setPendingAttachments([]);
+    }
     setSending(true);
     setActiveTool(null);
 
@@ -328,6 +537,15 @@ export function ZapitoWidget() {
         body: JSON.stringify({
           ...(activeConversationId ? { conversation_id: activeConversationId } : {}),
           message: texto,
+          ...(anexosEnvio.length > 0
+            ? {
+                attachments: anexosEnvio.map((a) => ({
+                  name: a.name,
+                  mime_type: a.mime_type,
+                  data_base64: a.data_base64,
+                })),
+              }
+            : {}),
           current_path: pathname ?? undefined,
           stream: true,
           ...(!persistenceReady ? { history: nextHistory } : {}),
@@ -635,15 +853,95 @@ export function ZapitoWidget() {
     }
   }
 
+  function handleLauncherPointerDown(e: PointerEvent<HTMLButtonElement>) {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originLeft: rect.left,
+      originTop: rect.top,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  function handleLauncherPointerMove(e: PointerEvent<HTMLButtonElement>) {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+    if (!st.moved && Math.hypot(dx, dy) < 6) return;
+    st.moved = true;
+    setDragPos(clampLauncherPos(st.originLeft + dx, st.originTop + dy));
+  }
+
+  function handleLauncherPointerUp(e: PointerEvent<HTMLButtonElement>) {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    dragStateRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (st.moved) {
+      suppressNextClickRef.current = true;
+      const dx = e.clientX - st.startX;
+      const dy = e.clientY - st.startY;
+      const finalPos = clampLauncherPos(st.originLeft + dx, st.originTop + dy);
+      setDragPos(null);
+      savePos(finalPos);
+    }
+  }
+
+  function handleLauncherClick() {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    toggleOpen();
+  }
+
+  const panelStyle = useMemo(() => {
+    if (!effectivePos || typeof window === "undefined") return undefined;
+    const panelWidth = Math.min(420, window.innerWidth - 32);
+    const left = Math.min(
+      Math.max(12, effectivePos.x + LAUNCHER_SIZE_PX - panelWidth),
+      Math.max(12, window.innerWidth - panelWidth - 12),
+    );
+    const spaceAbove = effectivePos.y - 16;
+    const preferBelow = spaceAbove < 320 && window.innerHeight - (effectivePos.y + LAUNCHER_SIZE_PX) > 320;
+    if (preferBelow) {
+      return {
+        position: "fixed" as const,
+        left,
+        top: Math.min(effectivePos.y + LAUNCHER_SIZE_PX + 12, Math.max(12, window.innerHeight - 400)),
+      };
+    }
+    return {
+      position: "fixed" as const,
+      left,
+      bottom: Math.max(12, window.innerHeight - effectivePos.y + 12),
+    };
+  }, [effectivePos]);
+
   return (
     <div
-      className="fixed right-4 z-40 sm:right-6"
-      style={{ bottom: "calc(var(--rodape-ocupado, 0px) + 1rem)" }}
+      className={cn("fixed z-40", !effectivePos && "right-4 sm:right-6")}
+      style={
+        effectivePos
+          ? { left: effectivePos.x, top: effectivePos.y }
+          : { bottom: "calc(var(--rodape-ocupado, 0px) + 1rem)" }
+      }
     >
       {open && (
         <section
           aria-label={t("Assistente Zapito")}
-          className="mb-3 flex h-[min(600px,78dvh)] w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border bg-background shadow-2xl sm:w-[420px]"
+          style={panelStyle}
+          className={cn(
+            "flex h-[min(600px,78dvh)] w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border bg-background shadow-2xl sm:w-[420px]",
+            !effectivePos && "mb-3",
+          )}
         >
           <header className="flex items-center justify-between gap-2 border-b bg-card px-4 py-3">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -906,13 +1204,56 @@ export function ZapitoWidget() {
           )}
 
           <form onSubmit={handleSubmit} className="border-t bg-card p-3">
-            <div className="flex items-end gap-2">
+            {pendingAttachments.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {pendingAttachments.map((att) => (
+                  <span
+                    key={att.id}
+                    className="inline-flex max-w-full items-center gap-1 rounded-full border bg-muted/60 px-2 py-0.5 text-[11px] text-foreground"
+                  >
+                    <span className="max-w-[160px] truncate">{att.name}</span>
+                    <button
+                      type="button"
+                      aria-label={t("Remover anexo")}
+                      onClick={() =>
+                        setPendingAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                      }
+                      className="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/webp,application/pdf"
+              className="hidden"
+              onChange={handleFileChange}
+            />
+            <div className="flex items-end gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                disabled={sending || pendingAttachments.length >= MAX_ATTACHMENTS}
+                onClick={() => fileInputRef.current?.click()}
+                aria-label={t("Anexar imagem ou PDF")}
+                title={t("Anexar print (PNG, JPEG, WebP) ou PDF")}
+                className="h-10 w-10 shrink-0"
+              >
+                <Paperclip className="h-4 w-4" />
+              </Button>
               <Textarea
                 rows={2}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder={t("Pergunte ao Zapito sobre seus dados ou peça ajuda…")}
+                onPaste={handlePaste}
+                placeholder={t("Pergunte ao Zapito, cole um print ou anexe um PDF…")}
                 disabled={sending}
                 className="min-h-[44px] max-h-28 resize-none text-xs"
               />
@@ -937,7 +1278,7 @@ export function ZapitoWidget() {
               <Button
                 type="submit"
                 size="icon"
-                disabled={sending || !input.trim()}
+                disabled={sending || (!input.trim() && pendingAttachments.length === 0)}
                 aria-label={t("Enviar mensagem para o Zapito")}
                 className="h-10 w-10 shrink-0"
               >
@@ -968,9 +1309,12 @@ export function ZapitoWidget() {
 
         <button
           type="button"
-          onClick={toggleOpen}
+          onPointerDown={handleLauncherPointerDown}
+          onPointerMove={handleLauncherPointerMove}
+          onPointerUp={handleLauncherPointerUp}
+          onClick={handleLauncherClick}
           aria-label={open ? t("Fechar Zapito") : t("Abrir Zapito")}
-          className="relative flex h-14 w-14 items-center justify-center rounded-full border border-primary/35 bg-background/95 p-0.5 shadow-lg backdrop-blur transition duration-200 hover:scale-105 hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="relative flex h-16 w-16 touch-none items-center justify-center rounded-full border border-primary/35 bg-background/95 p-0.5 shadow-lg backdrop-blur transition duration-200 hover:scale-105 hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-grab active:cursor-grabbing"
         >
           <ZapitoAvatar size="lg" className="h-full w-full border-0 ring-0" />
           {pendingBadgeCount > 0 && (
