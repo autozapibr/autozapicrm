@@ -146,6 +146,11 @@ const adicionarNotaLeadSchema = z.object({
 const melhorarPromptAgenteSchema = z.object({
   agent_id: z.string().uuid().describe("ID do agente de IA existente"),
   system_prompt: z.string().trim().min(20).max(8000).describe("Novo prompt sugerido"),
+  previous_prompt: z
+    .string()
+    .max(8000)
+    .optional()
+    .describe("Opcional: trecho do prompt anterior para exibir comparativo Antes x Depois"),
   change_summary: z.string().trim().min(5).max(280).describe("Resumo das melhorias propostas"),
 });
 

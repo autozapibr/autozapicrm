@@ -44,6 +44,15 @@ export function ZapitoProposalCard({
       ? proposal.result_json.resource_url
       : null;
 
+  const proposedPrompt =
+    typeof proposal.payload_json?.system_prompt === "string"
+      ? proposal.payload_json.system_prompt
+      : null;
+  const previousPrompt =
+    typeof proposal.payload_json?.previous_prompt === "string"
+      ? proposal.payload_json.previous_prompt
+      : null;
+
   return (
     <div className="space-y-2.5 rounded-lg border bg-card p-3 text-xs shadow-xs">
       <div className="flex items-start justify-between gap-2">
@@ -54,6 +63,34 @@ export function ZapitoProposalCard({
       </div>
 
       <p className="text-muted-foreground leading-relaxed">{proposal.summary}</p>
+
+      {proposedPrompt && (
+        <details className="rounded-md border bg-muted/30 p-2">
+          <summary className="cursor-pointer font-medium text-foreground select-none">
+            {previousPrompt ? t("Comparar prompt (Antes × Depois)") : t("Ver prompt proposto")}
+          </summary>
+          <div className="mt-2 space-y-2">
+            {previousPrompt && (
+              <div>
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  {t("Antes")}
+                </p>
+                <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap rounded border border-destructive/30 bg-destructive/5 p-2 font-mono text-[10.5px] leading-relaxed text-foreground/85">
+                  {previousPrompt}
+                </pre>
+              </div>
+            )}
+            <div>
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                {previousPrompt ? t("Depois (rascunho)") : t("Prompt proposto")}
+              </p>
+              <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-primary/30 bg-primary/5 p-2 font-mono text-[10.5px] leading-relaxed text-foreground">
+                {proposedPrompt}
+              </pre>
+            </div>
+          </div>
+        </details>
+      )}
 
       {proposal.error_message && (
         <p className="rounded border border-destructive/30 bg-destructive/10 px-2 py-1 text-destructive">
