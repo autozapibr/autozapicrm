@@ -18,19 +18,27 @@ export interface ResolvedZapitoModel {
   baseURL: string;
 }
 
+function lerEnvSegura(valorEnv: string | undefined, chave: string): string {
+  return (valorEnv ?? process.env[chave] ?? "").trim();
+}
+
 export function isZapitoProviderConfigured(): boolean {
   return (
-    env.OPENCODE_GO_API_KEY.trim().length > 0 &&
-    env.OPENCODE_GO_URL_BASE.trim().length > 0
+    lerEnvSegura(env.OPENCODE_GO_API_KEY, "OPENCODE_GO_API_KEY").length > 0 &&
+    lerEnvSegura(env.OPENCODE_GO_URL_BASE, "OPENCODE_GO_URL_BASE").length > 0
   );
 }
 
 export function resolveZapitoModel(opts?: { sessionId?: string }): ResolvedZapitoModel | null {
-  const apiKey = env.OPENCODE_GO_API_KEY.trim();
-  const baseURL = env.OPENCODE_GO_URL_BASE.trim().replace(/\/+$/, "");
+  const apiKey = lerEnvSegura(env.OPENCODE_GO_API_KEY, "OPENCODE_GO_API_KEY");
+  const baseURL = lerEnvSegura(env.OPENCODE_GO_URL_BASE, "OPENCODE_GO_URL_BASE").replace(
+    /\/+$/,
+    "",
+  );
   if (!apiKey || !baseURL) return null;
 
-  const modelId = env.OPENCODE_GO_MODEL.trim() || DEFAULT_ZAPITO_MODEL;
+  const modelId =
+    lerEnvSegura(env.OPENCODE_GO_MODEL, "OPENCODE_GO_MODEL") || DEFAULT_ZAPITO_MODEL;
   const sessionId = opts?.sessionId?.trim() || "zapito-session";
   const provider = createOpenAI({
     apiKey,

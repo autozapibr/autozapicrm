@@ -32,19 +32,19 @@ function splitTableRow(line: string): string[] {
 function isBulletLine(line: string): { indent: number; text: string } | null {
   const m = line.match(/^(\s*)(?:[-*•])\s+(.+)$/);
   if (!m) return null;
-  return { indent: m[1].length, text: m[2] };
+  return { indent: (m[1] ?? "").length, text: m[2] ?? "" };
 }
 
 function isOrderedLine(line: string): { indent: number; num: string; text: string } | null {
   const m = line.match(/^(\s*)(\d+)\.\s+(.+)$/);
   if (!m) return null;
-  return { indent: m[1].length, num: m[2], text: m[3] };
+  return { indent: (m[1] ?? "").length, num: m[2] ?? "", text: m[3] ?? "" };
 }
 
 function isHeadingLine(line: string): { level: number; text: string } | null {
   const m = line.match(/^(#{1,4})\s+(.+)$/);
   if (!m) return null;
-  return { level: m[1].length, text: m[2] };
+  return { level: (m[1] ?? "").length, text: m[2] ?? "" };
 }
 
 function isHrLine(line: string): boolean {
@@ -53,7 +53,7 @@ function isHrLine(line: string): boolean {
 
 function isBlockquoteLine(line: string): string | null {
   const m = line.match(/^>\s?(.*)$/);
-  return m ? m[1] : null;
+  return m ? (m[1] ?? "") : null;
 }
 
 const INLINE_TOKEN_SOURCE =
@@ -89,14 +89,16 @@ function renderInline(text: string, depth = 0): ReactNode {
     } else if (match[2]) {
       // Internal /app/... link
       const linkMatch = full.match(/^\[([^\]]+)\]\((\/app\/[^\s)]+)\)$/);
-      if (linkMatch) {
+      const label = linkMatch?.[1];
+      const href = linkMatch?.[2];
+      if (label !== undefined && href !== undefined) {
         nodes.push(
           <Link
             key={key++}
-            href={linkMatch[2]}
+            href={href}
             className="font-medium text-primary underline decoration-primary/50 underline-offset-2 transition hover:decoration-primary"
           >
-            {renderInline(linkMatch[1], depth + 1)}
+            {renderInline(label, depth + 1)}
           </Link>,
         );
       } else {
@@ -169,7 +171,7 @@ export function ZapitoMessageContent({ content }: { content: string }) {
   let blockKey = 0;
 
   while (i < lines.length) {
-    const line = lines[i];
+    const line = lines[i] ?? "";
 
     if (line.trim() === "") {
       i++;
@@ -180,8 +182,10 @@ export function ZapitoMessageContent({ content }: { content: string }) {
     if (line.trim().startsWith("```")) {
       const codeLines: string[] = [];
       i++;
-      while (i < lines.length && !lines[i].trim().startsWith("```")) {
-        codeLines.push(lines[i]);
+      while (i < lines.length) {
+        const cur = lines[i] ?? "";
+        if (cur.trim().startsWith("```")) break;
+        codeLines.push(cur);
         i++;
       }
       if (i < lines.length) i++;
@@ -197,22 +201,16 @@ export function ZapitoMessageContent({ content }: { content: string }) {
     }
 
     // 2. Tabela Markdown (cabeçalho + separador |---|)
-    if (
-      line.includes("|") &&
-      i + 1 < lines.length &&
-      isTableSeparatorLine(lines[i + 1])
-    ) {
+    const nextLine = lines[i + 1];
+    if (line.includes("|") && nextLine !== undefined && isTableSeparatorLine(nextLine)) {
       const headers = splitTableRow(line);
-      const alignments = parseTableAlignments(lines[i + 1]);
+      const alignments = parseTableAlignments(nextLine);
       i += 2;
       const rows: string[][] = [];
-      while (
-        i < lines.length &&
-        lines[i].trim() !== "" &&
-        lines[i].includes("|") &&
-        !isHrLine(lines[i])
-      ) {
-        rows.push(splitTableRow(lines[i]));
+      while (i < lines.length) {
+        const cur = lines[i] ?? "";
+        if (cur.trim() === "" || !cur.includes("|") || isHrLine(cur)) break;
+        rows.push(splitTableRow(cur));
         i++;
       }
 
@@ -300,7 +298,7 @@ export function ZapitoMessageContent({ content }: { content: string }) {
     if (isBlockquoteLine(line) !== null) {
       const quoteLines: string[] = [];
       while (i < lines.length) {
-        const q = isBlockquoteLine(lines[i]);
+        const q = isBlockquoteLine(lines[i] ?? "");
         if (q === null) break;
         quoteLines.push(q);
         i++;
@@ -322,7 +320,7 @@ export function ZapitoMessageContent({ content }: { content: string }) {
     if (isBulletLine(line)) {
       const items: Array<{ indent: number; text: string }> = [];
       while (i < lines.length) {
-        const b = isBulletLine(lines[i]);
+        const b = isBulletLine(lines[i] ?? "");
         if (!b) break;
         items.push(b);
         i++;
@@ -362,15 +360,17 @@ export function ZapitoMessageContent({ content }: { content: string }) {
     if (isOrderedLine(line)) {
       const items: Array<{ indent: number; num: string; text: string; bullets: string[] }> = [];
       while (i < lines.length) {
-        const o = isOrderedLine(lines[i]);
+        const cur = lines[i] ?? "";
+        const o = isOrderedLine(cur);
         if (o) {
           items.push({ ...o, bullets: [] });
           i++;
           continue;
         }
-        const subBullet = isBulletLine(lines[i]);
-        if (subBullet && subBullet.indent >= 2 && items.length > 0) {
-          items[items.length - 1].bullets.push(subBullet.text);
+        const subBullet = isBulletLine(cur);
+        const lastItem = items[items.length - 1];
+        if (subBullet && subBullet.indent >= 2 && lastItem) {
+          lastItem.bullets.push(subBullet.text);
           i++;
           continue;
         }
@@ -418,18 +418,22 @@ export function ZapitoMessageContent({ content }: { content: string }) {
 
     // 8. Parágrafo comum (até linha vazia ou próximo bloco)
     const paraLines: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() !== "" &&
-      !lines[i].trim().startsWith("```") &&
-      !isHrLine(lines[i]) &&
-      !isHeadingLine(lines[i]) &&
-      isBlockquoteLine(lines[i]) === null &&
-      !isBulletLine(lines[i]) &&
-      !isOrderedLine(lines[i]) &&
-      !(lines[i].includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
-    ) {
-      paraLines.push(lines[i].trim());
+    while (i < lines.length) {
+      const cur = lines[i] ?? "";
+      const ahead = lines[i + 1];
+      if (
+        cur.trim() === "" ||
+        cur.trim().startsWith("```") ||
+        isHrLine(cur) ||
+        isHeadingLine(cur) ||
+        isBlockquoteLine(cur) !== null ||
+        isBulletLine(cur) ||
+        isOrderedLine(cur) ||
+        (cur.includes("|") && ahead !== undefined && isTableSeparatorLine(ahead))
+      ) {
+        break;
+      }
+      paraLines.push(cur.trim());
       i++;
     }
 
