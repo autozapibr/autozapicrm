@@ -37,6 +37,7 @@ describe("Zapito — propostas Nível 2 e governança de aprovação", () => {
       role: "manager",
       zapitoConfig: {
         enabled: true,
+        monthly_token_limit: null,
         capabilities: {
           ...ZAPITO_CONFIG_PADRAO.capabilities,
           criar_funis: true,
@@ -47,7 +48,10 @@ describe("Zapito — propostas Nível 2 e governança de aprovação", () => {
     expect(Object.keys(criarToolsDeProposta(ctxManager, vi.fn())).sort()).toEqual([
       "propor_criar_agente_rascunho",
       "propor_criar_etapa",
+      "propor_criar_faq_conhecimento",
       "propor_criar_funil",
+      "propor_melhorar_prompt_agente",
+      "propor_pacote_nicho",
     ]);
 
     // Papel agent não pode propor criação de funil ou agente mesmo com flag ligada
@@ -57,7 +61,37 @@ describe("Zapito — propostas Nível 2 e governança de aprovação", () => {
     });
     expect(Object.keys(criarToolsDeProposta(ctxAgent, vi.fn()))).toEqual([]);
 
-    // support_readonly bloqueia qualquer escrita
+    // Papel agent com operar_crm ligado recebe apenas ferramentas operacionais de CRM (sem memória de org, que exige manager)
+    const ctxAgentCrm = makeCtx({
+      role: "agent",
+      zapitoConfig: {
+        enabled: true,
+        monthly_token_limit: null,
+        capabilities: {
+          ...ZAPITO_CONFIG_PADRAO.capabilities,
+          operar_crm: true,
+        },
+      },
+    });
+    expect(Object.keys(criarToolsDeProposta(ctxAgentCrm, vi.fn())).sort()).toEqual([
+      "propor_adicionar_nota_lead",
+      "propor_criar_lead",
+      "propor_mover_lead_etapa",
+    ]);
+
+    // Papel manager com operar_crm ligado recebe também propor_salvar_memoria_org
+    const ctxManagerCrm = makeCtx({
+      role: "manager",
+      zapitoConfig: ctxAgentCrm.zapitoConfig,
+    });
+    expect(Object.keys(criarToolsDeProposta(ctxManagerCrm, vi.fn())).sort()).toEqual([
+      "propor_adicionar_nota_lead",
+      "propor_criar_lead",
+      "propor_mover_lead_etapa",
+      "propor_salvar_memoria_org",
+    ]);
+
+    // support_readonly bloqueia qualquer escrita (incluindo propor_pacote_nicho)
     const ctxReadonly = makeCtx({
       supportReadonly: true,
       zapitoConfig: ctxManager.zapitoConfig,

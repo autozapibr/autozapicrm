@@ -88,6 +88,7 @@ export function ZapitoWidget() {
   const [showHistory, setShowHistory] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
   const [sending, setSending] = useState(false);
+  const [activeTool, setActiveTool] = useState<string | null>(null);
   const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
   const [input, setInput] = useState("");
 
@@ -102,7 +103,28 @@ export function ZapitoWidget() {
   const endRef = useRef<HTMLDivElement | null>(null);
   const seqRef = useRef(0);
 
+  const telaContexto = useMemo(() => {
+    if (!pathname) return null;
+    if (pathname.startsWith("/app/inbox")) return t("Inbox e Atendimentos");
+    if (pathname.startsWith("/app/kanban") || pathname.startsWith("/app/leads")) {
+      return t("Funil e Negócios");
+    }
+    if (pathname.startsWith("/app/contacts")) return t("Contatos");
+    if (pathname.startsWith("/app/ai")) return t("Agentes de IA");
+    if (pathname.startsWith("/app/automations")) return t("Automações");
+    if (pathname.startsWith("/app/campaigns")) return t("Campanhas");
+    if (pathname.startsWith("/app/analytics")) return t("Métricas e Relatórios");
+    return null;
+  }, [pathname, t]);
+
   const sugestoes = useMemo(() => {
+    if (pathname?.startsWith("/app/inbox")) {
+      return [
+        t("Quais conversas estão aguardando resposta agora?"),
+        t("Resuma o atendimento de hoje no Inbox"),
+        t("Como distribuir melhor conversas entre IA e humano?"),
+      ];
+    }
     if (pathname?.startsWith("/app/kanban") || pathname?.startsWith("/app/leads")) {
       return [
         t("Resuma meus negócios abertos por funil"),
@@ -110,11 +132,39 @@ export function ZapitoWidget() {
         t("Como configuro regras automáticas no funil?"),
       ];
     }
+    if (pathname?.startsWith("/app/contacts")) {
+      return [
+        t("Quantos contatos ativos tenho hoje?"),
+        t("Quais tags e segmentos estou usando?"),
+        t("Como organizar melhor minha base de contatos?"),
+      ];
+    }
     if (pathname?.startsWith("/app/ai")) {
       return [
         t("Quais agentes de IA estão ativos agora?"),
         t("Como melhorar o atendimento e a base de conhecimento?"),
         t("O que está liberado na minha conta hoje?"),
+      ];
+    }
+    if (pathname?.startsWith("/app/automations")) {
+      return [
+        t("Quais regras de automação estão ativas hoje?"),
+        t("Me dê 3 ideias de automações úteis para meu funil"),
+        t("Como evitar loops em regras automáticas?"),
+      ];
+    }
+    if (pathname?.startsWith("/app/campaigns")) {
+      return [
+        t("Quais respostas rápidas e campanhas existem hoje?"),
+        t("Me ajude a escrever uma mensagem de reativação"),
+        t("Quais cuidados tomar ao disparar campanhas?"),
+      ];
+    }
+    if (pathname?.startsWith("/app/analytics")) {
+      return [
+        t("Faça um resumo do meu CRM agora"),
+        t("Onde estão os principais gargalos do funil?"),
+        t("Como melhorar minha taxa de conversão?"),
       ];
     }
     return [
@@ -142,7 +192,7 @@ export function ZapitoWidget() {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, proposals.length, open]);
+  }, [messages.length, proposals.length, open, sending]);
 
   function toggleOpen() {
     setOpen((prev) => {
@@ -190,7 +240,9 @@ export function ZapitoWidget() {
     if (!texto || sending) return;
 
     seqRef.current += 1;
-    const tempUserId = `temp-user-${seqRef.current}`;
+    const seq = seqRef.current;
+    const tempUserId = `temp-user-${seq}`;
+    const tempAssistantId = `temp-assistant-${seq}`;
     const userMsg: UiMessage = { id: tempUserId, role: "user", content: texto };
     const nextHistory = messages
       .filter((m): m is UiMessage & { role: "user" | "assistant" } =>
@@ -202,52 +254,186 @@ export function ZapitoWidget() {
     setMessages((prev) => [...prev, userMsg]);
     if (!textoRaw) setInput("");
     setSending(true);
+    setActiveTool(null);
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 90_000);
 
     try {
-      const res = await apiClient.post<{ data: ChatResponse }>(
-        "/api/v1/zapito/chat",
-        {
+      const response = await fetch("/api/v1/zapito/chat", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
           ...(activeConversationId ? { conversation_id: activeConversationId } : {}),
           message: texto,
           current_path: pathname ?? undefined,
+          stream: true,
           ...(!persistenceReady ? { history: nextHistory } : {}),
-        },
-        { timeoutMs: 60_000 },
-      );
-      const payload = res.data;
+        }),
+        signal: controller.signal,
+      });
 
-      setPersistenceReady(payload.persistence_ready);
-      if (payload.conversation_id) {
-        setActiveConversationId(payload.conversation_id);
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!response.ok || !contentType.includes("text/event-stream") || !response.body) {
+        const rawErr = (await response.json().catch(() => null)) as
+          | { error?: { message?: string }; message?: string }
+          | null;
+        const errMsg =
+          rawErr?.error?.message ??
+          rawErr?.message ??
+          `HTTP ${response.status}`;
+        throw new Error(errMsg);
       }
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: payload.message.id,
-          role: "assistant",
-          content: payload.message.content,
-          toolsUsed: payload.message.tools_used,
-          usage: payload.message.usage,
-          createdAt: payload.message.created_at,
-        },
-      ]);
-      if (payload.proposals.length > 0) {
-        setProposals((prev) => [...prev, ...payload.proposals]);
-        setPendingBadgeCount((c) => c + payload.proposals.length);
+
+      let assistantAdded = false;
+      let accumulatedText = "";
+      let streamDone = false;
+
+      const ensureAssistantBubble = (content: string) => {
+        if (!assistantAdded) {
+          assistantAdded = true;
+          setMessages((prev) => [
+            ...prev,
+            { id: tempAssistantId, role: "assistant", content },
+          ]);
+        } else {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempAssistantId ? { ...m, content } : m)),
+          );
+        }
+      };
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      const processarEvento = (rawBlock: string) => {
+        const lines = rawBlock.split("\n");
+        let eventName = "message";
+        const dataLines: string[] = [];
+
+        for (const line of lines) {
+          if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+
+        if (dataLines.length === 0) return;
+        const parsedData = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+
+        if (eventName === "meta") {
+          if (typeof parsedData.persistence_ready === "boolean") {
+            setPersistenceReady(parsedData.persistence_ready);
+          }
+          if (typeof parsedData.conversation_id === "string" && parsedData.conversation_id) {
+            setActiveConversationId(parsedData.conversation_id);
+          }
+          return;
+        }
+
+        if (eventName === "tool") {
+          if (typeof parsedData.name === "string") {
+            setActiveTool(parsedData.name);
+          }
+          return;
+        }
+
+        if (eventName === "delta") {
+          const deltaText = typeof parsedData.text === "string" ? parsedData.text : "";
+          if (deltaText) {
+            setActiveTool(null);
+            accumulatedText += deltaText;
+            ensureAssistantBubble(accumulatedText);
+          }
+          return;
+        }
+
+        if (eventName === "done") {
+          streamDone = true;
+          setActiveTool(null);
+          const payload = parsedData as unknown as ChatResponse;
+          setPersistenceReady(payload.persistence_ready);
+          if (payload.conversation_id) {
+            setActiveConversationId(payload.conversation_id);
+          }
+          const finalMsg: UiMessage = {
+            id: payload.message.id,
+            role: "assistant",
+            content: payload.message.content,
+            toolsUsed: payload.message.tools_used,
+            usage: payload.message.usage,
+            createdAt: payload.message.created_at,
+          };
+          if (!assistantAdded) {
+            assistantAdded = true;
+            setMessages((prev) => [...prev, finalMsg]);
+          } else {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === tempAssistantId ? finalMsg : m)),
+            );
+          }
+          if (payload.proposals.length > 0) {
+            setProposals((prev) => [...prev, ...payload.proposals]);
+            setPendingBadgeCount((c) => c + payload.proposals.length);
+          }
+          void carregarLista();
+          return;
+        }
+
+        if (eventName === "error") {
+          const errMessage =
+            typeof parsedData.message === "string"
+              ? parsedData.message
+              : t("Não foi possível falar com o Zapito.");
+          throw new Error(errMessage);
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary !== -1) {
+          const rawBlock = buffer.slice(0, boundary).trim();
+          buffer = buffer.slice(boundary + 2);
+          if (rawBlock) {
+            processarEvento(rawBlock);
+          }
+          boundary = buffer.indexOf("\n\n");
+        }
       }
-      void carregarLista();
+
+      if (buffer.trim()) {
+        processarEvento(buffer.trim());
+      }
+
+      if (!streamDone && !assistantAdded) {
+        throw new Error(t("Não foi possível falar com o Zapito."));
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : t("Não foi possível falar com o Zapito.");
+      const msg =
+        err instanceof Error && err.name === "AbortError"
+          ? t("A resposta do Zapito demorou além do esperado. Tente novamente.")
+          : err instanceof Error
+            ? err.message
+            : t("Não foi possível falar com o Zapito.");
       toast.error(msg);
       setMessages((prev) => [
-        ...prev,
+        ...prev.filter((m) => m.id !== tempAssistantId),
         {
-          id: `err-${seqRef.current}`,
+          id: `err-${seq}`,
           role: "system",
           content: msg,
         },
       ]);
     } finally {
+      window.clearTimeout(timer);
+      setActiveTool(null);
       setSending(false);
     }
   }
@@ -324,7 +510,14 @@ export function ZapitoWidget() {
             <div className="flex min-w-0 items-center gap-2.5">
               <ZapitoAvatar size="sm" />
               <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-foreground">{t("Zapito")}</p>
+                <div className="flex items-center gap-1.5">
+                  <p className="truncate text-sm font-semibold text-foreground">{t("Zapito")}</p>
+                  {telaContexto && (
+                    <span className="max-w-[140px] truncate rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+                      {telaContexto}
+                    </span>
+                  )}
+                </div>
                 <p className="truncate text-[11px] text-muted-foreground">
                   {t("Assistente inteligente do CRM")}
                 </p>
@@ -523,7 +716,15 @@ export function ZapitoWidget() {
 
               {sending && (
                 <div className="inline-flex items-center gap-2 rounded-2xl border bg-card px-3.5 py-2 text-xs text-muted-foreground">
-                  <span>{t("Zapito está pensando…")}</span>
+                  <span>
+                    {activeTool
+                      ? activeTool.startsWith("propor_")
+                        ? t("Preparando proposta para sua aprovação…")
+                        : t("Consultando dados do CRM…")
+                      : messages[messages.length - 1]?.id.startsWith("temp-assistant-")
+                        ? t("Escrevendo…")
+                        : t("Zapito está pensando…")}
+                  </span>
                 </div>
               )}
 

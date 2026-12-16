@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useT } from "@/hooks/i18n/useT";
 import { apiClient } from "@/lib/api/client";
 import {
@@ -12,6 +13,7 @@ import {
   type ZapitoCapacidade,
   type ZapitoTenantConfig,
 } from "@/lib/zapito/config";
+import type { ZapitoTenantMetrics } from "@/lib/zapito/metricas";
 
 type TranslateFn = ReturnType<typeof useT>;
 
@@ -88,7 +90,29 @@ export function CardDoZapito({
   const t = useT();
   const router = useRouter();
   const [config, setConfig] = useState<ZapitoTenantConfig>(inicial);
+  const [limitText, setLimitText] = useState<string>(
+    inicial.monthly_token_limit !== null ? String(inicial.monthly_token_limit) : "",
+  );
+  const [metrics, setMetrics] = useState<ZapitoTenantMetrics | null>(null);
   const [salvando, setSalvando] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void apiClient
+      .get<{ data: { config: ZapitoTenantConfig; metrics?: ZapitoTenantMetrics } }>(
+        `/api/v1/admin/tenants/${organizationId}/zapito`,
+      )
+      .then((res) => {
+        if (!active) return;
+        if (res.data.metrics) setMetrics(res.data.metrics);
+      })
+      .catch(() => {
+        // Falha silenciosa na telemetria não impede edição das permissões.
+      });
+    return () => {
+      active = false;
+    };
+  }, [organizationId]);
 
   function toggleCap(cap: ZapitoCapacidade, value: boolean) {
     setConfig((prev) => ({
@@ -102,13 +126,33 @@ export function CardDoZapito({
 
   async function salvar(event: FormEvent) {
     event.preventDefault();
+    const trimmed = limitText.trim();
+    let monthly_token_limit: number | null = null;
+    if (trimmed !== "") {
+      const parsedLimit = Number(trimmed);
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1000) {
+        toast.error(t("Informe um limite mensal inteiro de pelo menos 1.000 tokens ou deixe vazio."));
+        return;
+      }
+      monthly_token_limit = parsedLimit;
+    }
+
     setSalvando(true);
     try {
+      const payloadToSend: ZapitoTenantConfig = {
+        ...config,
+        monthly_token_limit,
+      };
       const res = await apiClient.patch<{ data: { config: ZapitoTenantConfig } }>(
         `/api/v1/admin/tenants/${organizationId}/zapito`,
-        config,
+        payloadToSend,
       );
       setConfig(res.data.config);
+      setLimitText(
+        res.data.config.monthly_token_limit !== null
+          ? String(res.data.config.monthly_token_limit)
+          : "",
+      );
       toast.success(t("Configuração do Zapito salva."));
       router.refresh();
     } catch {
@@ -187,6 +231,90 @@ export function CardDoZapito({
             </label>
           ))}
         </div>
+      </div>
+
+      {metrics && (
+        <div className="space-y-3 rounded-md border bg-muted/10 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {t("Observabilidade (últimos 30 dias)")}
+            </p>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {metrics.conversations_30d} {t("conversas")} · {metrics.assistant_turns_30d}{" "}
+              {t("respostas")}
+            </span>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-md border bg-background p-3">
+              <p className="text-[11px] text-muted-foreground">{t("Tokens no mês atual")}</p>
+              <p className="mt-1 text-base font-semibold tabular-nums">
+                {metrics.monthly_tokens_used.toLocaleString("pt-BR")}
+                {config.monthly_token_limit !== null && (
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {" "}
+                    / {config.monthly_token_limit.toLocaleString("pt-BR")}
+                  </span>
+                )}
+              </p>
+              {config.monthly_token_limit !== null && (
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full bg-primary transition-all"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round((metrics.monthly_tokens_used / config.monthly_token_limit) * 100),
+                      )}%`,
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-md border bg-background p-3">
+              <p className="text-[11px] text-muted-foreground">{t("Avaliações dos usuários")}</p>
+              <p className="mt-1 text-base font-semibold tabular-nums">
+                👍 {metrics.feedback_up_30d} · 👎 {metrics.feedback_down_30d}
+              </p>
+              <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                {t("Entrada")}: {metrics.tokens_in_30d.toLocaleString("pt-BR")} · {t("Saída")}:{" "}
+                {metrics.tokens_out_30d.toLocaleString("pt-BR")}
+              </p>
+            </div>
+
+            <div className="rounded-md border bg-background p-3">
+              <p className="text-[11px] text-muted-foreground">{t("Propostas Nível 2")}</p>
+              <p className="mt-1 text-base font-semibold tabular-nums">
+                {metrics.proposals.executed} {t("executadas")}
+              </p>
+              <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                {metrics.proposals.pending} {t("pendentes")} · {metrics.proposals.rejected}{" "}
+                {t("recusadas")}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-2 rounded-md border bg-muted/10 p-4">
+        <label htmlFor="zapito-monthly-limit" className="block text-sm font-medium">
+          {t("Limite mensal de tokens (opcional)")}
+        </label>
+        <Input
+          id="zapito-monthly-limit"
+          type="number"
+          min={1000}
+          step={1000}
+          value={limitText}
+          disabled={!podeEditar || salvando || !config.enabled}
+          placeholder={t("Sem limite configurado")}
+          onChange={(e) => setLimitText(e.target.value)}
+          className="max-w-xs"
+        />
+        <p className="text-xs text-muted-foreground">
+          {t("Deixe em branco para uso ilimitado. Ao atingir o teto mensal, novas perguntas retornam aviso de cota até o mês seguinte.")}
+        </p>
       </div>
 
       <Button type="submit" disabled={!podeEditar || salvando}>

@@ -15,6 +15,8 @@ import { z } from "zod";
 
 import { audit } from "@/lib/audit";
 import { roleAtLeast, type Role } from "@/lib/auth/types";
+import { posicaoDeEntradaNaEtapa } from "@/lib/kanban/entrada-na-etapa";
+import { emitLeadActivity, stageChangeReason } from "@/lib/leads/activity-emitter";
 import { criarEtapa } from "@/lib/leads/stage-operations";
 import {
   ETAPAS_INICIAIS,
@@ -38,8 +40,13 @@ export type ZapitoActionType =
   | "criar_funil"
   | "criar_etapa"
   | "criar_agente_rascunho"
+  | "melhorar_prompt_agente"
+  | "criar_faq_conhecimento"
   | "criar_regra_automacao"
   | "criar_template_mensagem"
+  | "criar_lead"
+  | "mover_lead_etapa"
+  | "adicionar_nota_lead"
   | "salvar_memoria_org";
 
 interface ExecucaoResultado {
@@ -115,6 +122,44 @@ const salvarMemoriaSchema = z.object({
   titulo: z.string().trim().min(3).max(200),
   corpo: z.string().trim().min(10).max(4000),
   valido_ate: z.string().date().optional(),
+});
+
+const criarLeadSchema = z.object({
+  title: z.string().trim().min(1).max(120).describe("Título do negócio/lead"),
+  pipeline_id: z.string().uuid().optional().describe("ID do funil (opcional: usa o padrão ativo)"),
+  stage_id: z.string().uuid().optional().describe("ID da etapa (opcional: usa a 1ª etapa aberta)"),
+  value_cents: z.number().int().min(0).max(1_000_000_000).optional(),
+  notes: z.string().trim().max(1000).optional().describe("Nota inicial opcional"),
+});
+
+const moverLeadEtapaSchema = z.object({
+  lead_id: z.string().uuid().describe("ID do lead"),
+  stage_id: z.string().uuid().describe("ID da etapa de destino no mesmo funil"),
+  reason: z.string().trim().max(280).optional(),
+});
+
+const adicionarNotaLeadSchema = z.object({
+  lead_id: z.string().uuid().describe("ID do lead"),
+  note: z.string().trim().min(2).max(2000).describe("Texto da anotação na timeline do negócio"),
+});
+
+const melhorarPromptAgenteSchema = z.object({
+  agent_id: z.string().uuid().describe("ID do agente de IA existente"),
+  system_prompt: z.string().trim().min(20).max(8000).describe("Novo prompt sugerido"),
+  change_summary: z.string().trim().min(5).max(280).describe("Resumo das melhorias propostas"),
+});
+
+const criarFaqConhecimentoSchema = z.object({
+  name: z.string().trim().min(2).max(120).describe("Nome do material de FAQ"),
+  items: z
+    .array(
+      z.object({
+        question: z.string().trim().min(2).max(500),
+        answer: z.string().trim().min(2).max(2000),
+      }),
+    )
+    .min(1)
+    .max(20),
 });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -467,6 +512,481 @@ const DEFINICOES_PROPOSTA: Record<ZapitoActionType, DefinicaoProposta<any>> = {
       };
     },
   },
+
+  melhorar_prompt_agente: {
+    actionType: "melhorar_prompt_agente",
+    toolName: "propor_melhorar_prompt_agente",
+    description:
+      "Propõe uma nova versão em RASCUNHO do prompt de um agente de IA existente (nunca altera a versão publicada). Exige aprovação do usuário.",
+    requiredCapability: "criar_agentes",
+    minRole: "manager",
+    schema: melhorarPromptAgenteSchema,
+    summarize: (input: z.infer<typeof melhorarPromptAgenteSchema>) => ({
+      title: "Propor melhoria no prompt do agente",
+      summary: `${input.change_summary} (salva como nova versão rascunho para revisão segura).`,
+    }),
+    execute: async (db, ctx, input: z.infer<typeof melhorarPromptAgenteSchema>, requestId) => {
+      const { data: agente, error: agErr } = await db
+        .from("ai_agents")
+        .select("id, name, model, archived_at")
+        .eq("id", input.agent_id)
+        .eq("organization_id", ctx.orgId)
+        .maybeSingle();
+
+      if (agErr || !agente || (agente as { archived_at?: string | null }).archived_at) {
+        throw new Error("Agente de IA não encontrado ou arquivado nesta organização.");
+      }
+
+      const { data: ultima } = await db
+        .from("ai_agent_versions")
+        .select("version_number, provider, model")
+        .eq("organization_id", ctx.orgId)
+        .eq("agent_id", input.agent_id)
+        .order("version_number", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const ultimaTyped = ultima as {
+        version_number?: number;
+        provider?: string;
+        model?: string;
+      } | null;
+
+      const nextVersion = (ultimaTyped?.version_number ?? 0) + 1;
+      const fallbackModel = (agente as { model?: string | null }).model || "anthropic/claude-sonnet-4-6";
+      const [provPart, ...modParts] = fallbackModel.split("/");
+      const provider = ultimaTyped?.provider || (modParts.length > 0 ? provPart : "anthropic");
+      const model =
+        ultimaTyped?.model || (modParts.length > 0 ? modParts.join("/") : fallbackModel);
+
+      const { data: criada, error: insErr } = await db
+        .from("ai_agent_versions")
+        .insert({
+          organization_id: ctx.orgId,
+          agent_id: input.agent_id,
+          version_number: nextVersion,
+          status: "draft",
+          provider,
+          model,
+          system_prompt: input.system_prompt,
+          created_by: ctx.userId,
+        })
+        .select("id")
+        .single();
+
+      if (insErr || !criada) {
+        throw new Error(insErr?.message ?? "Falha ao salvar rascunho do prompt.");
+      }
+
+      void audit({
+        action: "ai_agent.version_created",
+        actorUserId: ctx.userId,
+        organizationId: ctx.orgId,
+        resourceType: "ai_agent",
+        resourceId: input.agent_id,
+        requestId,
+        bypassedRls: true,
+        metadata: { version_number: nextVersion, change_summary: input.change_summary, via: "zapito" },
+      });
+
+      return {
+        resource_type: "ai_agent",
+        resource_id: input.agent_id,
+        resource_url: `/app/ai/agents/${input.agent_id}`,
+        detail: { version_number: nextVersion, status: "draft" },
+      };
+    },
+  },
+
+  criar_faq_conhecimento: {
+    actionType: "criar_faq_conhecimento",
+    toolName: "propor_criar_faq_conhecimento",
+    description:
+      "Propõe criar um material de Perguntas e Respostas (FAQ) na Base de Conhecimento da organização. Exige aprovação do usuário.",
+    requiredCapability: "criar_agentes",
+    minRole: "manager",
+    schema: criarFaqConhecimentoSchema,
+    summarize: (input: z.infer<typeof criarFaqConhecimentoSchema>) => ({
+      title: `Criar FAQ "${input.name}"`,
+      summary: `Adiciona material de conhecimento "${input.name}" com ${input.items.length} pergunta(s) e resposta(s).`,
+    }),
+    execute: async (db, ctx, input: z.infer<typeof criarFaqConhecimentoSchema>, requestId) => {
+      const { data: ks, error: ksErr } = await db
+        .from("ai_knowledge_sources")
+        .insert({
+          organization_id: ctx.orgId,
+          agent_id: null,
+          source_type: "faq",
+          name: input.name,
+          status: "ready",
+          is_active: true,
+          source_metadata: { origem: "zapito" },
+          ingested_at: new Date().toISOString(),
+        })
+        .select("id")
+        .single();
+
+      if (ksErr || !ks) {
+        if (ksErr?.code === "23505") {
+          throw new Error(`Já existe um material chamado "${input.name}". Escolha outro nome.`);
+        }
+        throw new Error(ksErr?.message ?? "Falha ao criar material de conhecimento.");
+      }
+
+      const ksId = (ks as { id: string }).id;
+      const rows = input.items.map((item, idx) => ({
+        organization_id: ctx.orgId,
+        knowledge_source_id: ksId,
+        question: item.question,
+        answer: item.answer,
+        tags: [],
+        locale: "pt-BR",
+        position: idx,
+      }));
+
+      const { error: itemsErr } = await db.from("ai_faq_items").insert(rows);
+      if (itemsErr) {
+        await db
+          .from("ai_knowledge_sources")
+          .delete()
+          .eq("organization_id", ctx.orgId)
+          .eq("id", ksId);
+        throw new Error(itemsErr.message);
+      }
+
+      await db.rpc("emit_event" as never, {
+        p_event_type: "knowledge_source.updated",
+        p_entity_kind: "ai_knowledge_source",
+        p_entity_id: ksId,
+        p_payload: { knowledge_source_id: ksId, source_type: "faq" },
+        p_organization_id: ctx.orgId,
+      } as never);
+
+      void audit({
+        action: "ai.knowledge_source_created",
+        actorUserId: ctx.userId,
+        organizationId: ctx.orgId,
+        resourceType: "ai_knowledge_source",
+        resourceId: ksId,
+        requestId,
+        bypassedRls: true,
+        metadata: { name: input.name, items_count: rows.length, via: "zapito" },
+      });
+
+      return {
+        resource_type: "ai_knowledge_source",
+        resource_id: ksId,
+        resource_url: `/app/ai/knowledge`,
+        detail: { name: input.name, items_count: rows.length },
+      };
+    },
+  },
+
+  criar_lead: {
+    actionType: "criar_lead",
+    toolName: "propor_criar_lead",
+    description:
+      "Propõe a criação de um novo lead/negócio no funil da organização. Exige aprovação do usuário.",
+    requiredCapability: "operar_crm",
+    minRole: "agent",
+    schema: criarLeadSchema,
+    summarize: (input: z.infer<typeof criarLeadSchema>) => ({
+      title: `Criar negócio "${input.title}"`,
+      summary:
+        typeof input.value_cents === "number" && input.value_cents > 0
+          ? `Cria o negócio "${input.title}" no valor de R$ ${(input.value_cents / 100).toFixed(2)}.`
+          : `Cria o negócio "${input.title}" no funil selecionado.`,
+    }),
+    execute: async (db, ctx, input: z.infer<typeof criarLeadSchema>, requestId) => {
+      let pipelineId = input.pipeline_id ?? null;
+      let stageId = input.stage_id ?? null;
+
+      if (stageId) {
+        const { data: stageRow } = await db
+          .from("crm_stages")
+          .select("id, pipeline_id")
+          .eq("id", stageId)
+          .eq("organization_id", ctx.orgId)
+          .maybeSingle();
+        if (!stageRow) throw new Error("Etapa informada não encontrada na organização.");
+        pipelineId = (stageRow as { pipeline_id: string }).pipeline_id;
+      }
+
+      if (!pipelineId) {
+        const { data: defaultFunil } = await db
+          .from("crm_pipelines")
+          .select("id")
+          .eq("organization_id", ctx.orgId)
+          .eq("is_archived", false)
+          .order("is_default", { ascending: false })
+          .order("position", { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (!defaultFunil) throw new Error("Nenhum funil ativo encontrado na organização.");
+        pipelineId = (defaultFunil as { id: string }).id;
+      }
+
+      if (!stageId) {
+        const { data: firstStage } = await db
+          .from("crm_stages")
+          .select("id")
+          .eq("organization_id", ctx.orgId)
+          .eq("pipeline_id", pipelineId)
+          .order("position", { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (!firstStage) throw new Error("O funil selecionado não possui etapas.");
+        stageId = (firstStage as { id: string }).id;
+      }
+
+      const { data: primeiroCard } = await db
+        .from("crm_leads")
+        .select("position_in_stage")
+        .eq("organization_id", ctx.orgId)
+        .eq("stage_id", stageId)
+        .order("position_in_stage", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+
+      const pos = posicaoDeEntradaNaEtapa(
+        (primeiroCard as { position_in_stage?: number } | null)?.position_in_stage ?? null,
+      );
+
+      const { data: criado, error: insErr } = await db
+        .from("crm_leads")
+        .insert({
+          organization_id: ctx.orgId,
+          pipeline_id: pipelineId,
+          stage_id: stageId,
+          title: input.title,
+          status: "open",
+          value_cents: input.value_cents ?? 0,
+          owner_user_id: ctx.userId,
+          position_in_stage: pos,
+        })
+        .select("id, title")
+        .single();
+
+      if (insErr || !criado) {
+        throw new Error(insErr?.message ?? "Falha ao criar negócio.");
+      }
+
+      const leadId = (criado as { id: string }).id;
+
+      await emitLeadActivity(db, {
+        organizationId: ctx.orgId,
+        leadId,
+        type: "lead_created",
+        sourceModule: "zapito",
+        sourceId: leadId,
+        actor: { type: "user", id: ctx.userId },
+        reason: `Negócio "${input.title}" criado via Zapito`,
+      });
+
+      if (input.notes) {
+        await emitLeadActivity(db, {
+          organizationId: ctx.orgId,
+          leadId,
+          type: "note",
+          sourceModule: "zapito",
+          sourceId: leadId,
+          actor: { type: "user", id: ctx.userId },
+          reason: input.notes,
+        });
+      }
+
+      void audit({
+        action: "lead.created",
+        actorUserId: ctx.userId,
+        organizationId: ctx.orgId,
+        resourceType: "crm_lead",
+        resourceId: leadId,
+        requestId,
+        bypassedRls: true,
+        metadata: { title: input.title, pipeline_id: pipelineId, stage_id: stageId, via: "zapito" },
+      });
+
+      return {
+        resource_type: "crm_lead",
+        resource_id: leadId,
+        resource_url: `/app/leads/${leadId}`,
+        detail: { title: input.title, pipeline_id: pipelineId, stage_id: stageId },
+      };
+    },
+  },
+
+  mover_lead_etapa: {
+    actionType: "mover_lead_etapa",
+    toolName: "propor_mover_lead_etapa",
+    description:
+      "Propõe mover um negócio para outra etapa dentro do mesmo funil. Exige aprovação do usuário.",
+    requiredCapability: "operar_crm",
+    minRole: "agent",
+    schema: moverLeadEtapaSchema,
+    summarize: (input: z.infer<typeof moverLeadEtapaSchema>) => ({
+      title: "Mover negócio de etapa",
+      summary: input.reason
+        ? `Move o negócio para a etapa selecionada. Motivo: ${input.reason}`
+        : "Move o negócio selecionado para a nova etapa do funil.",
+    }),
+    execute: async (db, ctx, input: z.infer<typeof moverLeadEtapaSchema>, requestId) => {
+      const [{ data: lead }, { data: targetStage }] = await Promise.all([
+        db
+          .from("crm_leads")
+          .select("id, pipeline_id, stage_id, contact_id")
+          .eq("id", input.lead_id)
+          .eq("organization_id", ctx.orgId)
+          .maybeSingle(),
+        db
+          .from("crm_stages")
+          .select("id, name, pipeline_id")
+          .eq("id", input.stage_id)
+          .eq("organization_id", ctx.orgId)
+          .maybeSingle(),
+      ]);
+
+      if (!lead) throw new Error("Negócio não encontrado nesta organização.");
+      if (!targetStage) throw new Error("Etapa de destino não encontrada nesta organização.");
+
+      const leadTyped = lead as {
+        id: string;
+        pipeline_id: string;
+        stage_id: string;
+        contact_id: string | null;
+      };
+      const targetTyped = targetStage as { id: string; name: string; pipeline_id: string };
+
+      if (leadTyped.pipeline_id !== targetTyped.pipeline_id) {
+        throw new Error("A etapa de destino precisa pertencer ao mesmo funil do negócio.");
+      }
+
+      if (leadTyped.stage_id === targetTyped.id) {
+        return {
+          resource_type: "crm_lead",
+          resource_id: leadTyped.id,
+          resource_url: `/app/leads/${leadTyped.id}`,
+          detail: { stage_id: targetTyped.id, unchanged: true },
+        };
+      }
+
+      const { data: oldStage } = await db
+        .from("crm_stages")
+        .select("name")
+        .eq("id", leadTyped.stage_id)
+        .eq("organization_id", ctx.orgId)
+        .maybeSingle();
+
+      const { data: primeiroCard } = await db
+        .from("crm_leads")
+        .select("position_in_stage")
+        .eq("organization_id", ctx.orgId)
+        .eq("stage_id", targetTyped.id)
+        .order("position_in_stage", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+
+      const pos = posicaoDeEntradaNaEtapa(
+        (primeiroCard as { position_in_stage?: number } | null)?.position_in_stage ?? null,
+      );
+
+      const { error: updErr } = await db
+        .from("crm_leads")
+        .update({ stage_id: targetTyped.id, position_in_stage: pos })
+        .eq("id", leadTyped.id)
+        .eq("organization_id", ctx.orgId);
+
+      if (updErr) throw new Error(updErr.message);
+
+      const oldStageName = (oldStage as { name?: string } | null)?.name ?? null;
+      await emitLeadActivity(db, {
+        organizationId: ctx.orgId,
+        leadId: leadTyped.id,
+        contactId: leadTyped.contact_id,
+        type: "stage_changed",
+        sourceModule: "zapito",
+        sourceId: leadTyped.id,
+        actor: { type: "user", id: ctx.userId },
+        reason: input.reason?.trim() || stageChangeReason(oldStageName, targetTyped.name),
+      });
+
+      void audit({
+        action: "lead.moved",
+        actorUserId: ctx.userId,
+        organizationId: ctx.orgId,
+        resourceType: "crm_lead",
+        resourceId: leadTyped.id,
+        requestId,
+        bypassedRls: true,
+        metadata: { from_stage_id: leadTyped.stage_id, to_stage_id: targetTyped.id, via: "zapito" },
+      });
+
+      return {
+        resource_type: "crm_lead",
+        resource_id: leadTyped.id,
+        resource_url: `/app/leads/${leadTyped.id}`,
+        detail: { stage_id: targetTyped.id, stage_name: targetTyped.name },
+      };
+    },
+  },
+
+  adicionar_nota_lead: {
+    actionType: "adicionar_nota_lead",
+    toolName: "propor_adicionar_nota_lead",
+    description:
+      "Propõe registrar uma anotação interna na timeline de um negócio existente. Exige aprovação do usuário.",
+    requiredCapability: "operar_crm",
+    minRole: "agent",
+    schema: adicionarNotaLeadSchema,
+    summarize: (input: z.infer<typeof adicionarNotaLeadSchema>) => ({
+      title: "Adicionar anotação ao negócio",
+      summary:
+        input.note.length > 120 ? `${input.note.slice(0, 117)}…` : input.note,
+    }),
+    execute: async (db, ctx, input: z.infer<typeof adicionarNotaLeadSchema>, requestId) => {
+      const { data: lead } = await db
+        .from("crm_leads")
+        .select("id, contact_id")
+        .eq("id", input.lead_id)
+        .eq("organization_id", ctx.orgId)
+        .maybeSingle();
+
+      if (!lead) throw new Error("Negócio não encontrado nesta organização.");
+      const leadTyped = lead as { id: string; contact_id: string | null };
+
+      const emitted = await emitLeadActivity(db, {
+        organizationId: ctx.orgId,
+        leadId: leadTyped.id,
+        contactId: leadTyped.contact_id,
+        type: "note",
+        sourceModule: "zapito",
+        sourceId: leadTyped.id,
+        actor: { type: "user", id: ctx.userId },
+        reason: input.note,
+      });
+
+      if (!emitted.ok) {
+        throw new Error(emitted.error ?? "Falha ao registrar anotação.");
+      }
+
+      void audit({
+        action: "lead.updated",
+        actorUserId: ctx.userId,
+        organizationId: ctx.orgId,
+        resourceType: "crm_lead",
+        resourceId: leadTyped.id,
+        requestId,
+        bypassedRls: true,
+        metadata: { kind: "note", via: "zapito" },
+      });
+
+      return {
+        resource_type: "crm_lead",
+        resource_id: leadTyped.id,
+        resource_url: `/app/leads/${leadTyped.id}`,
+        detail: { note_added: true },
+      };
+    },
+  },
 };
 
 export function podeProporAcaoZapito(
@@ -478,6 +998,22 @@ export function podeProporAcaoZapito(
   if (!ctx.zapitoConfig.capabilities[def.requiredCapability]) return false;
   return roleAtLeast(ctx.role, def.minRole);
 }
+
+const pacoteNichoSchema = z.object({
+  nicho: z
+    .string()
+    .trim()
+    .min(2)
+    .max(80)
+    .describe("Segmento/nicho do negócio (ex.: clínica odontológica, imobiliária)"),
+  funil: criarFunilSchema.optional().describe("Opcional: novo funil sugerido para o nicho"),
+  agente: criarAgenteRascunhoSchema.optional().describe("Opcional: agente de IA em rascunho para o nicho"),
+  templates: z
+    .array(criarTemplateSchema)
+    .max(3)
+    .optional()
+    .describe("Opcional: até 3 modelos de mensagem rápida para o nicho"),
+});
 
 export function criarToolsDeProposta(
   ctx: ContextoZapito,
@@ -522,6 +1058,77 @@ export function criarToolsDeProposta(
           summary: created.summary,
           mensagem:
             "Proposta registrada! Aguarde o usuário clicar em 'Aprovar e executar' para aplicar a mudança.",
+        };
+      },
+    });
+  }
+
+  const podeMontarPacote =
+    roleAtLeast(ctx.role, "manager") &&
+    (ctx.zapitoConfig.capabilities.criar_funis ||
+      ctx.zapitoConfig.capabilities.criar_agentes ||
+      ctx.zapitoConfig.capabilities.criar_campanhas);
+
+  if (podeMontarPacote) {
+    tools.propor_pacote_nicho = tool({
+      description:
+        "Monta um pacote inicial completo de operação por nicho em um único pedido (funil, agente em rascunho e/ou modelos de mensagem), gerando propostas individuais para aprovação humana apenas do que estiver liberado para a organização.",
+      inputSchema: pacoteNichoSchema,
+      execute: async (rawInput) => {
+        const parsed = pacoteNichoSchema.parse(rawInput);
+        const itensSolicitados: Array<{
+          actionType: ZapitoActionType;
+          payload: Record<string, unknown>;
+        }> = [];
+
+        if (parsed.funil) {
+          itensSolicitados.push({ actionType: "criar_funil", payload: parsed.funil });
+        }
+        if (parsed.agente) {
+          itensSolicitados.push({ actionType: "criar_agente_rascunho", payload: parsed.agente });
+        }
+        if (parsed.templates) {
+          for (const tpl of parsed.templates) {
+            itensSolicitados.push({ actionType: "criar_template_mensagem", payload: tpl });
+          }
+        }
+
+        const propostasCriadas: Array<{ id: string; title: string; action_type: ZapitoActionType }> =
+          [];
+        const ignorados: string[] = [];
+
+        for (const item of itensSolicitados) {
+          if (!podeProporAcaoZapito(ctx, item.actionType)) {
+            ignorados.push(item.actionType);
+            continue;
+          }
+          const def = DEFINICOES_PROPOSTA[item.actionType];
+          const validated = def.schema.parse(item.payload);
+          const { title, summary } = def.summarize(validated);
+          const created = await onProposalCreated({
+            actionType: item.actionType,
+            title,
+            summary: `[Nicho: ${parsed.nicho}] ${summary}`,
+            payloadJson: validated as Record<string, unknown>,
+          });
+          if (created) {
+            propostasCriadas.push({
+              id: created.id,
+              title: created.title,
+              action_type: item.actionType,
+            });
+          }
+        }
+
+        return {
+          status: propostasCriadas.length > 0 ? "pending_approval" : "nothing_created",
+          nicho: parsed.nicho,
+          proposals_created: propostasCriadas,
+          ignored_capabilities: Array.from(new Set(ignorados)),
+          mensagem:
+            propostasCriadas.length > 0
+              ? `${propostasCriadas.length} proposta(s) gerada(s) para aprovação do usuário.`
+              : "Nenhuma proposta pôde ser criada com as capacidades liberadas atualmente.",
         };
       },
     });

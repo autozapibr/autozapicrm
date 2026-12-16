@@ -16,6 +16,7 @@ import {
   resolverConfigZapito,
   zapitoTenantPatchSchema,
 } from "@/lib/zapito/config";
+import { obterMetricasZapitoTenant } from "@/lib/zapito/metricas";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +45,9 @@ export async function GET(
     return fail("not_found", "Organização não encontrada.", 404, { requestId });
   }
 
-  return ok({ config: resolverConfigZapito(org.settings) }, { requestId });
+  const [metrics] = await Promise.all([obterMetricasZapitoTenant(db, org.id)]);
+
+  return ok({ config: resolverConfigZapito(org.settings), metrics }, { requestId });
 }
 
 export async function PATCH(

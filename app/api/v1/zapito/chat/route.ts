@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { NextRequest } from "next/server";
-import { generateText, stepCountIs } from "ai";
+import { generateText, stepCountIs, streamText } from "ai";
 import { z } from "zod";
 
 import { fail, ok } from "@/lib/api/wrappers";
@@ -8,7 +8,12 @@ import { requireRole } from "@/lib/auth/require-role";
 import { requireSupportWrite } from "@/lib/impersonate/support";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { carregarContextoZapito, montarSystemPromptZapito } from "@/lib/zapito/contexto";
+import {
+  carregarContextoZapito,
+  formatarContextoTelaParaPrompt,
+  montarSystemPromptZapito,
+} from "@/lib/zapito/contexto";
+import { verificarLimiteMensalZapito } from "@/lib/zapito/metricas";
 import {
   carregarConversaZapito,
   criarConversaZapito,
@@ -27,6 +32,7 @@ const chatBodySchema = z.object({
   conversation_id: z.string().uuid().optional(),
   message: z.string().trim().min(1, "Digite uma mensagem.").max(4000),
   current_path: z.string().max(240).optional(),
+  stream: z.boolean().optional().default(false),
   history: z
     .array(
       z.object({
@@ -37,6 +43,54 @@ const chatBodySchema = z.object({
     .max(20)
     .optional(),
 });
+
+interface RawUsageShape {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  cachedInputTokens?: number;
+  reasoningTokens?: number;
+  inputTokenDetails?: { cacheReadTokens?: number };
+  outputTokenDetails?: { reasoningTokens?: number };
+}
+
+function extrairTelemetriaUso(usageRaw: RawUsageShape, stepsCount: number, latencyMs: number) {
+  const input_tokens = typeof usageRaw.inputTokens === "number" ? usageRaw.inputTokens : null;
+  const output_tokens = typeof usageRaw.outputTokens === "number" ? usageRaw.outputTokens : null;
+  const cached_input_tokens =
+    typeof usageRaw.inputTokenDetails?.cacheReadTokens === "number"
+      ? usageRaw.inputTokenDetails.cacheReadTokens
+      : typeof usageRaw.cachedInputTokens === "number"
+        ? usageRaw.cachedInputTokens
+        : null;
+  const reasoning_tokens =
+    typeof usageRaw.outputTokenDetails?.reasoningTokens === "number"
+      ? usageRaw.outputTokenDetails.reasoningTokens
+      : typeof usageRaw.reasoningTokens === "number"
+        ? usageRaw.reasoningTokens
+        : null;
+  const total_tokens =
+    typeof usageRaw.totalTokens === "number"
+      ? usageRaw.totalTokens
+      : input_tokens !== null && output_tokens !== null
+        ? input_tokens + output_tokens
+        : null;
+
+  return {
+    input_tokens,
+    cached_input_tokens,
+    output_tokens,
+    reasoning_tokens,
+    total_tokens,
+    steps: stepsCount,
+    latency_ms: latencyMs,
+  };
+}
+
+function formatarEventoSSE(event: string, data: unknown): Uint8Array {
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  return new TextEncoder().encode(payload);
+}
 
 export async function POST(req: NextRequest): Promise<Response> {
   const supportDenied = await requireSupportWrite();
@@ -80,6 +134,22 @@ export async function POST(req: NextRequest): Promise<Response> {
       503,
       { requestId },
     );
+  }
+
+  if (ctx.zapitoConfig.monthly_token_limit !== null) {
+    const quota = await verificarLimiteMensalZapito(
+      admin,
+      org.orgId,
+      ctx.zapitoConfig.monthly_token_limit,
+    );
+    if (!quota.allowed) {
+      return fail(
+        "rate_limited",
+        "O limite mensal de tokens do Zapito desta organização foi atingido.",
+        429,
+        { requestId },
+      );
+    }
   }
 
   let conversationId = parsed.data.conversation_id ?? null;
@@ -156,80 +226,61 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   const allTools = { ...readTools, ...proposalTools };
   const systemPrompt = montarSystemPromptZapito(ctx);
-  const userMessageForModel = parsed.data.current_path
-    ? `[Tela atual: ${parsed.data.current_path}]\n\n${parsed.data.message}`
+  const contextoTela = formatarContextoTelaParaPrompt(
+    ctx.telasDisponiveis,
+    parsed.data.current_path,
+  );
+  const userMessageForModel = contextoTela
+    ? `${contextoTela}\n\n${parsed.data.message}`
     : parsed.data.message;
 
-  const startedAt = Date.now();
-  try {
-    const result = await generateText({
-      model: resolvedModel.model,
-      system: systemPrompt,
-      messages: [
-        ...historyMessages,
-        { role: "user" as const, content: userMessageForModel },
-      ],
-      tools: allTools,
-      maxOutputTokens: 1000,
-      stopWhen: stepCountIs(4),
-    });
-    const latencyMs = Date.now() - startedAt;
+  const modelMessages = [
+    ...historyMessages,
+    { role: "user" as const, content: userMessageForModel },
+  ];
 
+  const startedAt = Date.now();
+
+  async function finalizarTurnoZapito(params: {
+    finalText: string;
+    steps: ReadonlyArray<{ toolCalls?: ReadonlyArray<{ toolName: string }> }>;
+    totalUsage: unknown;
+    modo: "stream" | "json";
+  }) {
+    const latencyMs = Date.now() - startedAt;
     const toolsUsed = Array.from(
       new Set(
-        result.steps.flatMap((step) =>
+        params.steps.flatMap((step) =>
           (step.toolCalls ?? []).map((call) => call.toolName),
         ),
       ),
     );
-
     const assistantText =
-      result.text.trim() ||
+      params.finalText.trim() ||
       "Consultei o sistema, mas não recebi uma resposta textual. Tente reformular sua pergunta.";
 
-    const usageRaw = (result.totalUsage ?? result.usage ?? {}) as {
-      inputTokens?: number;
-      outputTokens?: number;
-      totalTokens?: number;
-      cachedInputTokens?: number;
-      reasoningTokens?: number;
-      inputTokenDetails?: { cacheReadTokens?: number };
-      outputTokenDetails?: { reasoningTokens?: number };
-    };
-    const tokensIn = typeof usageRaw.inputTokens === "number" ? usageRaw.inputTokens : null;
-    const tokensOut = typeof usageRaw.outputTokens === "number" ? usageRaw.outputTokens : null;
-    const cachedTokens =
-      typeof usageRaw.inputTokenDetails?.cacheReadTokens === "number"
-        ? usageRaw.inputTokenDetails.cacheReadTokens
-        : typeof usageRaw.cachedInputTokens === "number"
-          ? usageRaw.cachedInputTokens
-          : null;
-    const reasoningTokens =
-      typeof usageRaw.outputTokenDetails?.reasoningTokens === "number"
-        ? usageRaw.outputTokenDetails.reasoningTokens
-        : typeof usageRaw.reasoningTokens === "number"
-          ? usageRaw.reasoningTokens
-          : null;
-    const totalTokens =
-      typeof usageRaw.totalTokens === "number"
-        ? usageRaw.totalTokens
-        : tokensIn !== null && tokensOut !== null
-          ? tokensIn + tokensOut
-          : null;
+    const usage = extrairTelemetriaUso(
+      (params.totalUsage ?? {}) as RawUsageShape,
+      params.steps.length,
+      latencyMs,
+    );
 
-    logger.info("[zapito] turno concluído", {
-      organization_id: org.orgId,
-      model: resolvedModel.modelId,
-      request_id: requestId,
-      steps: result.steps.length,
-      tools_used: toolsUsed,
-      input_tokens: tokensIn,
-      cached_input_tokens: cachedTokens,
-      output_tokens: tokensOut,
-      reasoning_tokens: reasoningTokens,
-      total_tokens: totalTokens,
-      latency_ms: latencyMs,
-    });
+    logger.info(
+      params.modo === "stream" ? "[zapito] turno stream concluído" : "[zapito] turno concluído",
+      {
+        organization_id: org.orgId,
+        model: resolvedModel!.modelId,
+        request_id: requestId,
+        steps: usage.steps,
+        tools_used: toolsUsed,
+        input_tokens: usage.input_tokens,
+        cached_input_tokens: usage.cached_input_tokens,
+        output_tokens: usage.output_tokens,
+        reasoning_tokens: usage.reasoning_tokens,
+        total_tokens: usage.total_tokens,
+        latency_ms: latencyMs,
+      },
+    );
 
     let savedAssistantMsgId: string | null = null;
     if (persistenceReady && conversationId) {
@@ -239,9 +290,9 @@ export async function POST(req: NextRequest): Promise<Response> {
         role: "assistant",
         content: assistantText,
         toolCalls: toolsUsed.length > 0 ? toolsUsed : null,
-        model: resolvedModel.modelId,
-        tokensIn,
-        tokensOut,
+        model: resolvedModel!.modelId,
+        tokensIn: usage.input_tokens,
+        tokensOut: usage.output_tokens,
       });
       savedAssistantMsgId = saved?.id ?? null;
 
@@ -254,31 +305,120 @@ export async function POST(req: NextRequest): Promise<Response> {
       }
     }
 
-    return ok(
-      {
-        conversation_id: conversationId,
-        persistence_ready: persistenceReady,
-        message: {
-          id: savedAssistantMsgId ?? randomUUID(),
-          role: "assistant" as const,
-          content: assistantText,
-          tools_used: toolsUsed,
-          model: resolvedModel.modelId,
-          usage: {
-            input_tokens: tokensIn,
-            cached_input_tokens: cachedTokens,
-            output_tokens: tokensOut,
-            reasoning_tokens: reasoningTokens,
-            total_tokens: totalTokens,
-            steps: result.steps.length,
-            latency_ms: latencyMs,
-          },
-          created_at: new Date().toISOString(),
-        },
-        proposals: proposalsCreated,
+    return {
+      conversation_id: conversationId,
+      persistence_ready: persistenceReady,
+      message: {
+        id: savedAssistantMsgId ?? randomUUID(),
+        role: "assistant" as const,
+        content: assistantText,
+        tools_used: toolsUsed,
+        model: resolvedModel!.modelId,
+        usage,
+        created_at: new Date().toISOString(),
       },
-      { requestId },
-    );
+      proposals: proposalsCreated,
+    };
+  }
+
+  if (parsed.data.stream) {
+    const bodyStream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          controller.enqueue(
+            formatarEventoSSE("meta", {
+              conversation_id: conversationId,
+              persistence_ready: persistenceReady,
+            }),
+          );
+
+          const streamed = streamText({
+            model: resolvedModel.model,
+            system: systemPrompt,
+            messages: modelMessages,
+            tools: allTools,
+            maxOutputTokens: 1000,
+            stopWhen: stepCountIs(4),
+            abortSignal: req.signal,
+          });
+
+          for await (const part of streamed.fullStream) {
+            if (part.type === "text-delta" && part.text) {
+              controller.enqueue(formatarEventoSSE("delta", { text: part.text }));
+            } else if (part.type === "tool-call") {
+              controller.enqueue(formatarEventoSSE("tool", { name: part.toolName }));
+            } else if (part.type === "error") {
+              throw part.error instanceof Error
+                ? part.error
+                : new Error(String(part.error ?? "Erro no stream do modelo."));
+            }
+          }
+
+          const [finalText, steps, totalUsage] = await Promise.all([
+            streamed.text,
+            streamed.steps,
+            streamed.totalUsage,
+          ]);
+          const payload = await finalizarTurnoZapito({
+            finalText,
+            steps,
+            totalUsage,
+            modo: "stream",
+          });
+
+          controller.enqueue(formatarEventoSSE("done", payload));
+          controller.close();
+        } catch (err) {
+          logger.error("[zapito] falha no stream do provedor LLM", {
+            organization_id: org.orgId,
+            model: resolvedModel.modelId,
+            request_id: requestId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          try {
+            controller.enqueue(
+              formatarEventoSSE("error", {
+                message:
+                  "Não foi possível obter resposta do Zapito agora. Tente novamente em instantes.",
+              }),
+            );
+            controller.close();
+          } catch {
+            // Stream já fechado pelo cliente.
+          }
+        }
+      },
+    });
+
+    return new Response(bodyStream, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Request-Id": requestId,
+      },
+    });
+  }
+
+  try {
+    const result = await generateText({
+      model: resolvedModel.model,
+      system: systemPrompt,
+      messages: modelMessages,
+      tools: allTools,
+      maxOutputTokens: 1000,
+      stopWhen: stepCountIs(4),
+    });
+
+    const payload = await finalizarTurnoZapito({
+      finalText: result.text,
+      steps: result.steps,
+      totalUsage: result.totalUsage ?? result.usage ?? {},
+      modo: "json",
+    });
+
+    return ok(payload, { requestId });
   } catch (err) {
     logger.error("[zapito] falha na chamada ao provedor LLM", {
       organization_id: org.orgId,
