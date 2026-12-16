@@ -31,13 +31,14 @@ describe("Zapito — contexto e system prompt", () => {
       ],
     };
 
-    const prompt = montarSystemPromptZapito(ctx, "/app/inbox");
+    const prompt = montarSystemPromptZapito(ctx);
     expect(prompt).toContain("Clínica Vida");
-    expect(prompt).toContain("[Inbox](/app/inbox)");
-    expect(prompt).toContain("[Propostas](/app/proposals)");
+    expect(prompt).toContain("Grupos de menu liberados (2 telas): atendimento, crm");
+    expect(prompt).toContain("consultar_telas_disponiveis");
     expect(prompt).toContain("consultas_banco (Nível 1)");
-    expect(prompt).toContain("Capacidades NÃO liberadas para este tenant: criar_funis");
-    expect(prompt).toContain("Tela aberta agora: `/app/inbox`");
+    expect(prompt).toContain("Capacidades NÃO liberadas: criar_funis");
+    // Prompt enxuto e cacheável: não despeja lista completa nem path volátil
+    expect(prompt).not.toContain("/app/proposals");
   });
 });
 
