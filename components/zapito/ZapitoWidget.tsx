@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -24,7 +23,18 @@ import type {
 } from "@/lib/zapito/persistencia";
 
 import { ZapitoAvatar } from "./ZapitoAvatar";
+import { ZapitoMessageContent } from "./ZapitoMessageContent";
 import { ZapitoProposalCard } from "./ZapitoProposalCard";
+
+interface ZapitoTurnUsage {
+  input_tokens: number | null;
+  cached_input_tokens: number | null;
+  output_tokens: number | null;
+  reasoning_tokens: number | null;
+  total_tokens: number | null;
+  steps: number;
+  latency_ms: number;
+}
 
 interface UiMessage {
   id: string;
@@ -32,6 +42,7 @@ interface UiMessage {
   content: string;
   feedback?: "up" | "down" | null;
   toolsUsed?: string[];
+  usage?: ZapitoTurnUsage;
   createdAt?: string;
 }
 
@@ -64,54 +75,10 @@ interface ChatResponse {
     role: "assistant";
     content: string;
     tools_used?: string[];
+    usage?: ZapitoTurnUsage;
     created_at: string;
   };
   proposals: ZapitoProposalRow[];
-}
-
-function renderInlineMarkdown(text: string) {
-  const tokens: Array<{ type: "text" | "link" | "bold" | "code"; value: string; href?: string }> = [];
-  const regex = /\[([^\]]+)\]\((\/app\/[^\s)]+)\)|\*\*([^*]+)\*\*|`([^`]+)`/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      tokens.push({ type: "text", value: text.slice(lastIndex, match.index) });
-    }
-    if (match[1] && match[2]) {
-      tokens.push({ type: "link", value: match[1], href: match[2] });
-    } else if (match[3]) {
-      tokens.push({ type: "bold", value: match[3] });
-    } else if (match[4]) {
-      tokens.push({ type: "code", value: match[4] });
-    }
-    lastIndex = regex.lastIndex;
-  }
-  if (lastIndex < text.length) {
-    tokens.push({ type: "text", value: text.slice(lastIndex) });
-  }
-
-  return tokens.map((tok, idx) => {
-    if (tok.type === "link" && tok.href) {
-      return (
-        <Link key={idx} href={tok.href} className="font-medium text-primary underline underline-offset-2">
-          {tok.value}
-        </Link>
-      );
-    }
-    if (tok.type === "bold") {
-      return <strong key={idx}>{tok.value}</strong>;
-    }
-    if (tok.type === "code") {
-      return (
-        <code key={idx} className="rounded bg-muted px-1 py-0.5 text-[11px]">
-          {tok.value}
-        </code>
-      );
-    }
-    return <span key={idx}>{tok.value}</span>;
-  });
 }
 
 export function ZapitoWidget() {
@@ -260,6 +227,7 @@ export function ZapitoWidget() {
           role: "assistant",
           content: payload.message.content,
           toolsUsed: payload.message.tools_used,
+          usage: payload.message.usage,
           createdAt: payload.message.created_at,
         },
       ]);
@@ -475,24 +443,41 @@ export function ZapitoWidget() {
                 >
                   <div
                     className={cn(
-                      "max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed",
+                      "rounded-2xl text-xs leading-relaxed",
                       msg.role === "user"
-                        ? "bg-primary text-primary-foreground"
+                        ? "max-w-[85%] whitespace-pre-wrap bg-primary px-3.5 py-2.5 text-primary-foreground"
                         : msg.role === "system"
-                          ? "border border-destructive/40 bg-destructive/10 text-destructive"
-                          : "border bg-card text-foreground",
+                          ? "max-w-[90%] whitespace-pre-wrap border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-destructive"
+                          : "max-w-[94%] border bg-card px-4 py-3 text-foreground",
                     )}
                   >
-                    {msg.role === "assistant"
-                      ? renderInlineMarkdown(msg.content)
-                      : msg.content}
+                    {msg.role === "assistant" ? (
+                      <ZapitoMessageContent content={msg.content} />
+                    ) : (
+                      msg.content
+                    )}
                   </div>
 
                   {msg.role === "assistant" && (
-                    <div className="flex items-center gap-2 px-1 text-[10px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-1 text-[10px] text-muted-foreground">
                       {msg.toolsUsed && msg.toolsUsed.length > 0 && (
                         <span>
                           {t("Consultas")}: {msg.toolsUsed.length}
+                        </span>
+                      )}
+                      {msg.usage && msg.usage.input_tokens !== null && (
+                        <span className="tabular-nums">
+                          {msg.usage.input_tokens} {t("tokens entrada")}
+                          {msg.usage.cached_input_tokens !== null && msg.usage.cached_input_tokens > 0
+                            ? ` (${msg.usage.cached_input_tokens} ${t("em cache")})`
+                            : ""}
+                          {msg.usage.output_tokens !== null
+                            ? ` · ${msg.usage.output_tokens} ${t("tokens saída")}`
+                            : ""}
+                          {msg.usage.reasoning_tokens !== null && msg.usage.reasoning_tokens > 0
+                            ? ` · ${msg.usage.reasoning_tokens} ${t("raciocínio")}`
+                            : ""}
+                          {` · ${(msg.usage.latency_ms / 1000).toFixed(1)}s`}
                         </span>
                       )}
                       {persistenceReady && !msg.id.startsWith("temp-") && (

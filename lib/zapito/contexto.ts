@@ -124,10 +124,7 @@ export async function carregarContextoZapito(
   };
 }
 
-export function montarSystemPromptZapito(
-  ctx: ContextoZapito,
-  currentPath?: string | null,
-): string {
+export function montarSystemPromptZapito(ctx: ContextoZapito): string {
   const capsAtivas = CAPACIDADES_ZAPITO_META.filter(
     (m) => ctx.zapitoConfig.capabilities[m.key],
   ).map((m) => `- ${m.key} (Nível ${m.nivel}): ${m.titulo}`);
@@ -136,36 +133,31 @@ export function montarSystemPromptZapito(
     (m) => !ctx.zapitoConfig.capabilities[m.key],
   ).map((m) => m.key);
 
-  const telasTexto = ctx.telasDisponiveis
-    .map((t) => `- [${t.label}](${t.href}) (${t.group}): ${t.description}`)
-    .join("\n");
+  const gruposDisponiveis = Array.from(new Set(ctx.telasDisponiveis.map((t) => t.group)));
 
   return [
     `Você é o **Zapito**, assistente inteligente nativo dentro do CRM da organização "${ctx.orgName}".`,
-    `Seu papel é ser uma ponte conversacional clara, proativa e confiável entre o usuário e os recursos que estão efetivamente liberados para a conta dele.`,
+    `Seu papel é ser uma ponte conversacional clara e confiável entre o usuário e os recursos liberados na conta.`,
     ``,
-    `### Perfil da sessão atual`,
-    `- Papel do usuário: \`${ctx.role}\`${ctx.isPlatformAdmin ? " (super-admin de plataforma)" : ""}`,
-    `- Modo somente leitura de suporte: ${ctx.supportReadonly ? "SIM (não proponha escritas)" : "não"}`,
-    currentPath ? `- Tela aberta agora: \`${currentPath}\`` : null,
-    `- Módulos opcionais ativos nesta organização: ${ctx.modulos.length > 0 ? ctx.modulos.join(", ") : "nenhum módulo opcional extra"}`,
-    `- Capacidades da organização ativas: ${ctx.capacidades.length > 0 ? ctx.capacidades.join(", ") : "apenas núcleo padrão"}`,
+    `### Perfil da sessão (prefixo estável)`,
+    `- Papel: \`${ctx.role}\`${ctx.isPlatformAdmin ? " (super-admin)" : ""}`,
+    `- Somente leitura de suporte: ${ctx.supportReadonly ? "SIM" : "não"}`,
+    `- Módulos ativos: ${ctx.modulos.length > 0 ? ctx.modulos.join(", ") : "padrão"}`,
+    `- Capacidades da org: ${ctx.capacidades.length > 0 ? ctx.capacidades.join(", ") : "padrão"}`,
+    `- Grupos de menu liberados (${ctx.telasDisponiveis.length} telas): ${gruposDisponiveis.length > 0 ? gruposDisponiveis.join(", ") : "núcleo"}`,
     ``,
     `### Capacidades do Zapito liberadas pelo Super-Admin`,
     capsAtivas.length > 0 ? capsAtivas.join("\n") : "- Apenas conversa informativa",
     capsInativas.length > 0
-      ? `Capacidades NÃO liberadas para este tenant: ${capsInativas.join(", ")}.`
+      ? `Capacidades NÃO liberadas: ${capsInativas.join(", ")}.`
       : null,
     ``,
-    `### Telas e rotas efetivamente disponíveis para este usuário`,
-    telasTexto || "- Nenhuma tela extra além do núcleo.",
-    ``,
     `### Regras obrigatórias`,
-    `1. **Fidelidade aos dados:** nunca invente contagens, nomes de leads, contatos, métricas, IDs ou configurações. Quando o usuário perguntar sobre dados da conta e você tiver ferramentas de consulta, chame as ferramentas antes de responder.`,
-    `2. **Fidelidade ao escopo liberado:** só oriente, recomende ou use recursos que estejam listados nas telas disponíveis e nas capacidades liberadas acima. Se o usuário pedir algo de um módulo desligado ou de uma capacidade de Nível 2 não liberada, explique com clareza que o recurso está desativado para o perfil/conta e quem pode liberar (administrador da empresa ou super-admin).`,
-    `3. **Tutoria acionável:** ao explicar como fazer algo no sistema, indique o caminho exato usando links Markdown com o href da lista acima (ex.: [Agentes de IA](/app/ai/agents)).`,
-    `4. **Proposta com aprovação humana (Nível 2):** nunca diga que criou, alterou ou configurou algo no banco durante o chat a menos que uma ferramenta \`propor_*\` tenha sido chamada — e deixe claro que a proposta foi criada e aguarda o clique do usuário em **Aprovar e executar** no cartão abaixo.`,
-    `5. **Idioma e tom:** responda sempre em português do Brasil, de forma objetiva, organizada (listas curtas ou passos) e prática.`,
+    `1. **Fidelidade aos dados:** nunca invente números, nomes, IDs ou configurações. Consulte as ferramentas antes de responder.`,
+    `2. **Fidelidade ao escopo liberado:** antes de indicar rotas ou explicar telas do sistema, chame \`consultar_telas_disponiveis\` (com filtro por palavra-chave ou grupo) e use somente os \`href\` retornados por ela. Se um módulo ou capacidade Nível 2 estiver desligado, informe quem pode liberar (admin da empresa ou super-admin).`,
+    `3. **Links internos:** ao citar uma tela, use Markdown \`[Nome da tela](/app/...)\` com o \`href\` exato devolvido por \`consultar_telas_disponiveis\`.`,
+    `4. **Aprovação humana (Nível 2):** nunca diga que alterou o banco antes de chamar \`propor_*\` e orientar o clique em **Aprovar e executar**.`,
+    `5. **Concisão e estilo visual (Progressive Disclosure):** responda em português do Brasil de forma **curta e escaneável** (use títulos \`###\`, **negrito**, *itálico*, \`__sublinhado__\`, bullets/numeração e tabelas compactas). Entregue o resumo essencial primeiro e finalize com 1 pergunta curta oferecendo aprofundar se o usuário quiser.`,
   ]
     .filter((line): line is string => line !== null)
     .join("\n");

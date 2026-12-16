@@ -100,7 +100,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       .filter((m): m is typeof m & { role: "user" | "assistant" } =>
         m.role === "user" || m.role === "assistant",
       )
-      .slice(-16)
+      .slice(-8)
       .map((m) => ({ role: m.role, content: m.content }));
   } else {
     const created = await criarConversaZapito(admin, {
@@ -125,7 +125,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 
   if (!persistenceReady && parsed.data.history) {
-    historyMessages = parsed.data.history.slice(-12);
+    historyMessages = parsed.data.history.slice(-8);
   }
 
   if (persistenceReady && conversationId) {
@@ -155,19 +155,25 @@ export async function POST(req: NextRequest): Promise<Response> {
   });
 
   const allTools = { ...readTools, ...proposalTools };
-  const systemPrompt = montarSystemPromptZapito(ctx, parsed.data.current_path);
+  const systemPrompt = montarSystemPromptZapito(ctx);
+  const userMessageForModel = parsed.data.current_path
+    ? `[Tela atual: ${parsed.data.current_path}]\n\n${parsed.data.message}`
+    : parsed.data.message;
 
+  const startedAt = Date.now();
   try {
     const result = await generateText({
       model: resolvedModel.model,
       system: systemPrompt,
       messages: [
         ...historyMessages,
-        { role: "user" as const, content: parsed.data.message },
+        { role: "user" as const, content: userMessageForModel },
       ],
       tools: allTools,
-      stopWhen: stepCountIs(5),
+      maxOutputTokens: 1000,
+      stopWhen: stepCountIs(4),
     });
+    const latencyMs = Date.now() - startedAt;
 
     const toolsUsed = Array.from(
       new Set(
@@ -181,9 +187,49 @@ export async function POST(req: NextRequest): Promise<Response> {
       result.text.trim() ||
       "Consultei o sistema, mas não recebi uma resposta textual. Tente reformular sua pergunta.";
 
-    const usage = result.totalUsage ?? result.usage;
-    const tokensIn = typeof usage?.inputTokens === "number" ? usage.inputTokens : null;
-    const tokensOut = typeof usage?.outputTokens === "number" ? usage.outputTokens : null;
+    const usageRaw = (result.totalUsage ?? result.usage ?? {}) as {
+      inputTokens?: number;
+      outputTokens?: number;
+      totalTokens?: number;
+      cachedInputTokens?: number;
+      reasoningTokens?: number;
+      inputTokenDetails?: { cacheReadTokens?: number };
+      outputTokenDetails?: { reasoningTokens?: number };
+    };
+    const tokensIn = typeof usageRaw.inputTokens === "number" ? usageRaw.inputTokens : null;
+    const tokensOut = typeof usageRaw.outputTokens === "number" ? usageRaw.outputTokens : null;
+    const cachedTokens =
+      typeof usageRaw.inputTokenDetails?.cacheReadTokens === "number"
+        ? usageRaw.inputTokenDetails.cacheReadTokens
+        : typeof usageRaw.cachedInputTokens === "number"
+          ? usageRaw.cachedInputTokens
+          : null;
+    const reasoningTokens =
+      typeof usageRaw.outputTokenDetails?.reasoningTokens === "number"
+        ? usageRaw.outputTokenDetails.reasoningTokens
+        : typeof usageRaw.reasoningTokens === "number"
+          ? usageRaw.reasoningTokens
+          : null;
+    const totalTokens =
+      typeof usageRaw.totalTokens === "number"
+        ? usageRaw.totalTokens
+        : tokensIn !== null && tokensOut !== null
+          ? tokensIn + tokensOut
+          : null;
+
+    logger.info("[zapito] turno concluído", {
+      organization_id: org.orgId,
+      model: resolvedModel.modelId,
+      request_id: requestId,
+      steps: result.steps.length,
+      tools_used: toolsUsed,
+      input_tokens: tokensIn,
+      cached_input_tokens: cachedTokens,
+      output_tokens: tokensOut,
+      reasoning_tokens: reasoningTokens,
+      total_tokens: totalTokens,
+      latency_ms: latencyMs,
+    });
 
     let savedAssistantMsgId: string | null = null;
     if (persistenceReady && conversationId) {
@@ -218,6 +264,15 @@ export async function POST(req: NextRequest): Promise<Response> {
           content: assistantText,
           tools_used: toolsUsed,
           model: resolvedModel.modelId,
+          usage: {
+            input_tokens: tokensIn,
+            cached_input_tokens: cachedTokens,
+            output_tokens: tokensOut,
+            reasoning_tokens: reasoningTokens,
+            total_tokens: totalTokens,
+            steps: result.steps.length,
+            latency_ms: latencyMs,
+          },
           created_at: new Date().toISOString(),
         },
         proposals: proposalsCreated,

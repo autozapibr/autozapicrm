@@ -24932,6 +24932,10 @@ export const DICIONARIO: Traducoes = {
   "Enviar mensagem para o Zapito": { es: "Enviar mensaje a Zapito" },
   "Abrir Zapito": { es: "Abrir Zapito" },
   "Olá! Sou Zapito, seu assessor para te auxiliar em tudo que precisar aqui no AutoZapiCRM.": { es: "¡Hola! Soy Zapito, tu asesor para ayudarte en todo lo que necesites aquí en AutoZapiCRM." },
+  "tokens entrada": { es: "tokens entrada" },
+  "tokens saída": { es: "tokens salida" },
+  "em cache": { es: "en caché" },
+  "raciocínio": { es: "razonamiento" },
 };
 
 /**
