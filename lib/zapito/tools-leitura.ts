@@ -300,6 +300,75 @@ export function criarToolsDeLeitura(
         };
       },
     });
+
+    tools.diagnosticar_operacao_crm = tool({
+      description:
+        "Faz um checkup proativo da operação do CRM: negócios abertos parados há mais de 7 dias, conversas aguardando atendimento, agentes em rascunho/pausados e automações pausadas.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        const seteDiasAtras = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+
+        const [leadsParadosCount, leadsParadosEx, convAguardando, agentesRes, automacoesRes] =
+          await Promise.all([
+            db
+              .from("crm_leads")
+              .select("id", { count: "exact", head: true })
+              .eq("organization_id", ctx.orgId)
+              .eq("status", "open")
+              .lt("updated_at", seteDiasAtras),
+            db
+              .from("crm_leads")
+              .select("id, title, updated_at")
+              .eq("organization_id", ctx.orgId)
+              .eq("status", "open")
+              .lt("updated_at", seteDiasAtras)
+              .order("updated_at", { ascending: true })
+              .limit(5),
+            db
+              .from("conversations")
+              .select("id", { count: "exact", head: true })
+              .eq("organization_id", ctx.orgId)
+              .in("status", ["pending", "open"]),
+            db
+              .from("ai_agents")
+              .select("id, name, published_version_id, paused_at, is_active")
+              .eq("organization_id", ctx.orgId)
+              .is("archived_at", null)
+              .limit(30),
+            db
+              .from("automation_rules")
+              .select("id", { count: "exact", head: true })
+              .eq("organization_id", ctx.orgId)
+              .eq("is_active", false),
+          ]);
+
+        const agentes = (agentesRes.data ?? []) as Array<{
+          id: string;
+          name: string;
+          published_version_id: string | null;
+          paused_at: string | null;
+          is_active: boolean;
+        }>;
+        const agentesRascunhoOuPausados = agentes.filter(
+          (a) => !a.published_version_id || a.paused_at !== null || !a.is_active,
+        );
+
+        return {
+          leads_parados_7d: {
+            total: leadsParadosCount.count ?? 0,
+            exemplos: leadsParadosEx.data ?? [],
+          },
+          conversas_aguardando: convAguardando.count ?? 0,
+          agentes_sem_publicar_ou_pausados: agentesRascunhoOuPausados.map((a) => ({
+            id: a.id,
+            name: a.name,
+            sem_publicacao: !a.published_version_id,
+            pausado: a.paused_at !== null || !a.is_active,
+          })),
+          automacoes_pausadas: automacoesRes.count ?? 0,
+        };
+      },
+    });
   }
 
   if (roleAtLeast(ctx.role, "manager")) {

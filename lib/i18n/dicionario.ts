@@ -24968,6 +24968,20 @@ export const DICIONARIO: Traducoes = {
   "Limite mensal de tokens (opcional)": { es: "Límite mensual de tokens (opcional)" },
   "Sem limite configurado": { es: "Sin límite configurado" },
   "Deixe em branco para uso ilimitado. Ao atingir o teto mensal, novas perguntas retornam aviso de cota até o mês seguinte.": { es: "Déjalo en blanco para uso ilimitado. Al alcanzar el límite mensual, las nuevas consultas mostrarán un aviso de cuota hasta el mes siguiente." },
+  "Comparar prompt (Antes × Depois)": { es: "Comparar prompt (Antes × Después)" },
+  "Ver prompt proposto": { es: "Ver prompt propuesto" },
+  "Antes": { es: "Antes" },
+  "Depois (rascunho)": { es: "Después (borrador)" },
+  "Prompt proposto": { es: "Prompt propuesto" },
+  "Todas as ações do pacote foram executadas.": { es: "Todas las acciones del paquete se han ejecutado." },
+  "Parte do pacote foi executada; revise as propostas restantes.": { es: "Parte del paquete se ejecutó; revisa las propuestas restantes." },
+  "Não foi possível executar as propostas do pacote.": { es: "No se pudieron ejecutar las propuestas del paquete." },
+  "Analisar minha operação": { es: "Analizar mi operación" },
+  "Faça um checkup proativo da minha operação agora e sugira o que corrigir.": { es: "Haz un chequeo proactivo de mi operación ahora y sugiere qué corregir." },
+  "propostas pendentes no pacote": { es: "propuestas pendientes en el paquete" },
+  "Aprovar todas": { es: "Aprobar todas" },
+  "Parar ditado por voz": { es: "Detener dictado por voz" },
+  "Falar com o Zapito": { es: "Hablar con Zapito" },
 };
 
 /**

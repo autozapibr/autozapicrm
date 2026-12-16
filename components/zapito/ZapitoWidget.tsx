@@ -1,13 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { usePathname } from "next/navigation";
 import { toast } from "sonner";
 import {
+  Check,
   ClockCounterClockwise,
+  Microphone,
   PaperPlaneTilt,
   Plus,
   Sparkle,
+  StopCircle,
   X,
 } from "@/lib/ui/icons";
 
@@ -34,6 +46,29 @@ interface ZapitoTurnUsage {
   total_tokens: number | null;
   steps: number;
   latency_ms: number;
+}
+
+interface SpeechRecognitionAlternativeLike {
+  transcript?: string;
+}
+
+interface SpeechRecognitionResultLike {
+  0?: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  results?: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
 }
 
 interface UiMessage {
@@ -81,6 +116,17 @@ interface ChatResponse {
   proposals: ZapitoProposalRow[];
 }
 
+const noopSubscribe = () => () => {};
+
+function getVoiceSupportedSnapshot(): boolean {
+  if (typeof window === "undefined") return false;
+  const w = window as unknown as {
+    SpeechRecognition?: new () => SpeechRecognitionLike;
+    webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+  };
+  return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+}
+
 export function ZapitoWidget() {
   const t = useT();
   const pathname = usePathname();
@@ -90,6 +136,13 @@ export function ZapitoWidget() {
   const [sending, setSending] = useState(false);
   const [activeTool, setActiveTool] = useState<string | null>(null);
   const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
+  const [batchApproving, setBatchApproving] = useState(false);
+  const voiceSupported = useSyncExternalStore(
+    noopSubscribe,
+    getVoiceSupportedSnapshot,
+    () => false,
+  );
+  const [listening, setListening] = useState(false);
   const [input, setInput] = useState("");
 
   const [persistenceReady, setPersistenceReady] = useState(true);
@@ -102,6 +155,14 @@ export function ZapitoWidget() {
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const seqRef = useRef(0);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const inputBeforeVoiceRef = useRef("");
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop();
+    };
+  }, []);
 
   const telaContexto = useMemo(() => {
     if (!pathname) return null;
@@ -469,6 +530,84 @@ export function ZapitoWidget() {
     }
   }
 
+  async function aprovarTodasPropostas() {
+    const pendentes = proposals.filter((p) => p.status === "pending");
+    if (pendentes.length === 0 || batchApproving) return;
+
+    setBatchApproving(true);
+    let executadas = 0;
+    try {
+      for (const prop of pendentes) {
+        setBusyProposalId(prop.id);
+        try {
+          const res = await apiClient.post<{
+            data: { proposal: ZapitoProposalRow; resource_url: string };
+          }>(`/api/v1/zapito/proposals/${prop.id}/approve`, {}, { timeoutMs: 30_000 });
+          setProposals((prev) => prev.map((p) => (p.id === prop.id ? res.data.proposal : p)));
+          setPendingBadgeCount((c) => Math.max(0, c - 1));
+          executadas += 1;
+        } catch {
+          // Continua tentando aprovar as demais propostas do pacote.
+        }
+      }
+      if (executadas === pendentes.length) {
+        toast.success(t("Todas as ações do pacote foram executadas."));
+      } else if (executadas > 0) {
+        toast.info(t("Parte do pacote foi executada; revise as propostas restantes."));
+      } else {
+        toast.error(t("Não foi possível executar as propostas do pacote."));
+      }
+    } finally {
+      setBusyProposalId(null);
+      setBatchApproving(false);
+    }
+  }
+
+  function alternarVoz() {
+    if (!voiceSupported || sending) return;
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+
+    const w = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+    };
+    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    if (!Ctor) return;
+
+    const rec = new Ctor();
+    rec.lang = "pt-BR";
+    rec.interimResults = true;
+    rec.continuous = false;
+    inputBeforeVoiceRef.current = input.trim();
+
+    rec.onresult = (event) => {
+      const results = event.results;
+      if (!results) return;
+      const partes: string[] = [];
+      for (let idx = 0; idx < results.length; idx += 1) {
+        const transcript = results[idx]?.[0]?.transcript?.trim();
+        if (transcript) partes.push(transcript);
+      }
+      const falado = partes.join(" ").trim();
+      const base = inputBeforeVoiceRef.current;
+      setInput(base && falado ? `${base} ${falado}` : falado || base);
+    };
+    rec.onerror = () => {
+      setListening(false);
+    };
+    rec.onend = () => {
+      setListening(false);
+    };
+
+    recognitionRef.current = rec;
+    setListening(true);
+    rec.start();
+  }
+
   async function recusarProposta(proposalId: string) {
     setBusyProposalId(proposalId);
     try {
@@ -524,6 +663,21 @@ export function ZapitoWidget() {
               </div>
             </div>
             <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                title={t("Analisar minha operação")}
+                disabled={sending}
+                onClick={() =>
+                  void enviarMensagem(
+                    t("Faça um checkup proativo da minha operação agora e sugira o que corrigir."),
+                  )
+                }
+              >
+                <Sparkle className="h-4 w-4 text-primary" />
+              </Button>
               <Button
                 type="button"
                 variant="ghost"
@@ -704,11 +858,30 @@ export function ZapitoWidget() {
                 </div>
               ))}
 
+              {proposals.filter((p) => p.status === "pending").length >= 2 && (
+                <div className="flex items-center justify-between rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs">
+                  <span className="font-medium text-foreground">
+                    {proposals.filter((p) => p.status === "pending").length}{" "}
+                    {t("propostas pendentes no pacote")}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 gap-1 text-xs"
+                    disabled={batchApproving || busyProposalId !== null}
+                    onClick={() => void aprovarTodasPropostas()}
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {batchApproving ? t("Executando…") : t("Aprovar todas")}
+                  </Button>
+                </div>
+              )}
+
               {proposals.map((prop) => (
                 <ZapitoProposalCard
                   key={prop.id}
                   proposal={prop}
-                  busy={busyProposalId === prop.id}
+                  busy={batchApproving || busyProposalId === prop.id}
                   onApprove={(id) => void aprovarProposta(id)}
                   onReject={(id) => void recusarProposta(id)}
                 />
@@ -743,6 +916,24 @@ export function ZapitoWidget() {
                 disabled={sending}
                 className="min-h-[44px] max-h-28 resize-none text-xs"
               />
+              {voiceSupported && (
+                <Button
+                  type="button"
+                  variant={listening ? "destructive" : "outline"}
+                  size="icon"
+                  disabled={sending}
+                  onClick={alternarVoz}
+                  aria-label={listening ? t("Parar ditado por voz") : t("Falar com o Zapito")}
+                  title={listening ? t("Parar ditado por voz") : t("Falar com o Zapito")}
+                  className="h-10 w-10 shrink-0"
+                >
+                  {listening ? (
+                    <StopCircle className="h-4 w-4" />
+                  ) : (
+                    <Microphone className="h-4 w-4" />
+                  )}
+                </Button>
+              )}
               <Button
                 type="submit"
                 size="icon"
