@@ -13,7 +13,7 @@
  */
 import { readFileSync } from "node:fs";
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Sidebar } from "@/components/shell/Sidebar";
@@ -123,6 +123,8 @@ describe("o menu desenha as classes do contrato", () => {
     // O título do grupo está DENTRO do contêiner com a classe: é ele que o CSS
     // do cliente alcança com `.nav-grupo-crm .rounded-md:hover`.
     expect(within(crm as HTMLElement).getByRole("heading", { name: "CRM" })).toBeTruthy();
+    // Acordeão: a lista do grupo só existe com ele aberto.
+    fireEvent.click(within(crm as HTMLElement).getByRole("button", { name: "CRM" }));
     expect(within(crm as HTMLElement).getByRole("link", { name: "Funis" })).toBeTruthy();
   });
 
@@ -133,6 +135,7 @@ describe("o menu desenha as classes do contrato", () => {
     const inbox = screen.getByRole("link", { name: /Inbox/ });
     expect(inbox.className).toContain("nav-item-inbox");
     // E a classe do item não vaza para o link vizinho de outro grupo.
+    fireEvent.click(screen.getByRole("button", { name: "CRM" }));
     const funis = screen.getByRole("link", { name: "Funis" });
     expect(funis.className).toContain("nav-item-kanban");
     expect(funis.className).not.toContain("nav-item-inbox");
@@ -195,8 +198,10 @@ describe("o hub e o item aberto também são alvos estáveis do CSS do dono", ()
   });
 
   it("o link de hub de cada grupo carrega a classe do destino DELE", () => {
+    // O hub só é desenhado no trilho recolhido: com o menu aberto (acordeão) cada
+    // grupo lista as telas dele e o "Ver tudo em …" saiu.
     comoAdmin();
-    render(<Sidebar collapsed={false} />);
+    render(<Sidebar collapsed />);
 
     const crm = screen.getByRole("link", { name: /Ver tudo em CRM/ });
     expect(crm.className).toContain("nav-item-crm");
@@ -213,13 +218,15 @@ describe("o hub e o item aberto também são alvos estáveis do CSS do dono", ()
     const ativos = Array.from(container.querySelectorAll(".nav-item-ativo"));
     expect(ativos).toHaveLength(1);
     expect(ativos[0]).toBe(screen.getByRole("link", { name: /Inbox/ }));
+    fireEvent.click(screen.getByRole("button", { name: "CRM" }));
     expect(screen.getByRole("link", { name: "Funis" }).className).not.toContain("nav-item-ativo");
   });
 
   it("o hub da rota aberta também leva `nav-item-ativo`", () => {
     estadoDoTeste.caminho = "/app/analise";
     comoAdmin();
-    const { container } = render(<Sidebar collapsed={false} />);
+    // Só o trilho recolhido desenha o hub (ver o teste acima).
+    const { container } = render(<Sidebar collapsed />);
 
     const ativos = Array.from(container.querySelectorAll(".nav-item-ativo"));
     expect(ativos).toHaveLength(1);

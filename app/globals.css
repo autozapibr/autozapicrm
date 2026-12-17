@@ -800,6 +800,27 @@
     color-scheme: light;
   }
 
+  /* ---- lista nativa (<select>) com cor da paleta -------------------------
+     O produto tem ~170 `<select>` nativos, a maioria só com `border p-2`. O
+     CAMPO herda a cor do texto, mas a LISTA que abre é desenhada pelo sistema
+     operacional e não herda o fundo: no tema escuro ela abria branca com letra
+     quase branca (Configurações › Plano de contas, "Entrada"/"Saída" ilegíveis).
+     Fundo e cor explícitos no campo E em cada `<option>` fecham o par com os
+     tokens do tema. Está no `@layer base` de propósito: qualquer `bg-*`/`text-*`
+     que um select já tenha continua vencendo. */
+  select {
+    background-color: var(--color-surface);
+    color: var(--color-text);
+  }
+  select option,
+  select optgroup {
+    background-color: var(--color-surface);
+    color: var(--color-text);
+  }
+  select option:disabled {
+    color: var(--color-text-subtle);
+  }
+
   body {
     /* Reserva da rede contra rolagem lateral. A rede de verdade é o `div`
        `overflow-x-clip` em volta das páginas (app/layout.tsx): este valor, com
