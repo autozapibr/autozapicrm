@@ -66,7 +66,9 @@ const listarSchema = z.object({
   de: z.string().datetime({ offset: true }).optional(),
   ate: z.string().datetime({ offset: true }).optional(),
   situacao: z.enum(["pending", "confirmed", "cancelled", "completed", "no_show"]).optional(),
-  limite: z.coerce.number().int().min(1).max(500).optional(),
+  // Teto 2000: a grade semanal/mensal de uma barbearia com sync de agenda externa passa de 500
+  // compromissos por semana (medido: BoyMan, ~80/dia). O padrão segue 200 para quem não pede.
+  limite: z.coerce.number().int().min(1).max(2000).optional(),
 });
 
 /**

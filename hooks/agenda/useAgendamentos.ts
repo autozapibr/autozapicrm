@@ -33,6 +33,9 @@ interface AgendamentoListado {
   servico?: { occurrence_id: string } | null;
 }
 
+/** Teto aceito pela rota (`app/api/v1/agenda/agendamentos/route.ts`). */
+const LIMITE_DA_GRADE = 2000;
+
 export interface RecorteDaGrade {
   /** INSTANTE ISO com offset — nunca o filtro `dia`. Ver o comentário abaixo. */
   de: string;
@@ -72,7 +75,9 @@ export function useAgendamentos(recorte: RecorteDaGrade | null) {
     queryKey: ["agenda", "agendamentos", recorte],
     enabled: recorte !== null,
     queryFn: async (): Promise<Agendamento[]> => {
-      const qs = new URLSearchParams({ de: recorte!.de, ate: recorte!.ate });
+      // `limite` explícito: sem ele a rota corta em 200 por ordem de data, e a grade
+      // semanal/mensal perdia os últimos dias (e os compromissos mais novos) em silêncio.
+      const qs = new URLSearchParams({ de: recorte!.de, ate: recorte!.ate, limite: String(LIMITE_DA_GRADE) });
       if (recorte!.owner_user_id) qs.set("owner_user_id", recorte!.owner_user_id);
       try {
         const r = await apiClient.get<{ data: AgendamentoListado[] }>(
