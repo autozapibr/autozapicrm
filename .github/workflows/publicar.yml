@@ -1,8 +1,9 @@
 name: Publicar (GHCR -> producao)
 
-# Build no runner do GitHub (nao pesa na VPS) e publica no GHCR.
-# A VPS (timer crm-deploy.timer) puxa a tag :producao quando o digest muda.
-# Base version: atualizar APP_VERSION abaixo quando trocar a versao do upstream.
+# No push da main: builda as 3 imagens em paralelo no runner do GitHub,
+# publica por SHA e, so depois que as tres passam, move a tag movel
+# :producao (promocao atomica). A VPS tem timer que puxa :producao.
+# Ao subir uma versao nova do upstream, atualizar APP_VERSION abaixo.
 
 on:
   push:
@@ -13,12 +14,13 @@ concurrency:
   group: publicar-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  packages: write
+
 jobs:
   imagens:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -32,14 +34,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Login no GHCR
-        uses: docker/login-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build e push ${{ matrix.nome }}
-        uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v6
         with:
           context: .
           file: ${{ matrix.dockerfile }}
@@ -52,8 +52,22 @@ jobs:
             org.opencontainers.image.source=https://github.com/autozapibr/autozapicrm
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=1.153.0
-          tags: |
-            ghcr.io/autozapibr/deskcommcrm-${{ matrix.nome }}:producao
-            ghcr.io/autozapibr/deskcommcrm-${{ matrix.nome }}:${{ github.sha }}
+          tags: ghcr.io/autozapibr/deskcommcrm-${{ matrix.nome }}:${{ github.sha }}
           cache-from: type=registry,ref=ghcr.io/autozapibr/deskcommcrm-${{ matrix.nome }}:buildcache
           cache-to: type=registry,ref=ghcr.io/autozapibr/deskcommcrm-${{ matrix.nome }}:buildcache,mode=max
+
+  promover:
+    needs: imagens
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Mover :producao para o commit ${{ github.sha }}
+        run: |
+          for n in app worker scheduler; do
+            docker buildx imagetools create -t ghcr.io/autozapibr/deskcommcrm-$n:producao               ghcr.io/autozapibr/deskcommcrm-$n:${GITHUB_SHA}
+          done
