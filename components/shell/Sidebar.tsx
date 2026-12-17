@@ -17,7 +17,12 @@ import { marcaEhADoProduto } from "@/lib/branding";
 import { useMarcaDaInstalacao } from "@/lib/branding/contexto";
 import { useAtalhosDoMenu } from "@/lib/branding/atalhos-contexto";
 import { hostDoAtalho } from "@/lib/branding/atalhos-do-menu";
-import { GRUPO_NO_RODAPE, sidebarGroups } from "@/lib/navigation/registry";
+import {
+  GRUPO_NO_RODAPE,
+  hubSections,
+  sidebarGroups,
+  type NavGroupId,
+} from "@/lib/navigation/registry";
 import {
   CLASSE_DO_ITEM_ATIVO,
   classeDoGrupo,
@@ -25,7 +30,8 @@ import {
 } from "@/lib/navigation/classes-estaveis";
 import { usePrefetchPorIntencao } from "@/hooks/navigation/prefetchPorIntencao";
 
-const CHAVE_GRUPOS_FECHADOS = "sidebar-grupos-fechados";
+/** Único grupo que nunca fecha: o trabalho do dia fica sempre à vista. */
+const GRUPO_FIXO_ABERTO = "atendimento";
 
 interface SidebarContentProps {
   collapsed: boolean;
@@ -87,33 +93,45 @@ export function SidebarContent({
   const ajuda = grupoDoRodape?.items.find((d) => d.href === "/app/ajuda");
 
   /**
-   * Grupo fechado é preferência POR NAVEGADOR, não por conta: começa vazio (tudo
-   * aberto) em toda renderização — servidor, primeira pintura do cliente e nos
-   * testes, que nunca clicam em nada — e só muda depois do mount, se o
-   * `localStorage` tiver algo salvo. Guardar o CONJUNTO DOS FECHADOS, e não dos
-   * abertos, é o que faz "sem preferência salva" já significar "tudo aberto".
+   * MENU EM ACORDEÃO. Atendimento fica sempre aberto (é o trabalho do dia) e
+   * Configurações/Ajuda moram no rodapé fixo. Os demais grupos abrem um por vez:
+   * abrir um fecha o que estava aberto. Como o grupo aberto lista TODAS as telas
+   * dele, o "Ver tudo em …" deixou de existir no menu aberto — não há mais tela
+   * escondida atrás de um hub (o hub segue no trilho recolhido, que só tem ícones).
+   *
+   * O grupo da tela atual abre sozinho na primeira pintura e quando a rota muda
+   * (navegação por ⌘K, link interno), para o item ativo nunca ficar escondido.
+   * Sem persistência: abrir/fechar é gesto de leitura, não preferência.
    */
-  const [gruposFechados, setGruposFechados] = useState<Set<string>>(() => new Set());
+  const listas = new Map(
+    grupos.map(({ group, items }) => [
+      group.id,
+      group.hub
+        ? hubSections(
+            group.id as NavGroupId,
+            user.is_platform_admin && !user.support,
+            activeOrg?.role ?? null,
+            activeOrg?.interface_settings,
+            activeOrg?.modulos_ligados ?? [],
+            activeOrg?.capacidades_ligadas ?? [],
+          ).flatMap((s) => s.items)
+        : items,
+    ]),
+  );
+  const grupoDaRota =
+    grupos.find(
+      ({ group }) =>
+        group.id !== GRUPO_FIXO_ABERTO &&
+        (listas.get(group.id) ?? []).some(
+          (d) => !d.externo && (pathname === d.href || pathname.startsWith(d.href + "/")),
+        ),
+    )?.group.id ?? null;
+  const [grupoAberto, setGrupoAberto] = useState<string | null>(grupoDaRota);
   useEffect(() => {
-    try {
-      const salvo = window.localStorage.getItem(CHAVE_GRUPOS_FECHADOS);
-      if (salvo) setGruposFechados(new Set(JSON.parse(salvo) as string[]));
-    } catch {
-      // Storage bloqueado (aba privada) — fica tudo aberto, que é o padrão.
-    }
-  }, []);
+    if (grupoDaRota) setGrupoAberto(grupoDaRota);
+  }, [grupoDaRota]);
   function toggleGrupo(id: string) {
-    setGruposFechados((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      try {
-        window.localStorage.setItem(CHAVE_GRUPOS_FECHADOS, JSON.stringify([...next]));
-      } catch {
-        // Clique continua funcionando nesta sessão; só não sobrevive a um F5.
-      }
-      return next;
-    });
+    setGrupoAberto((atual) => (atual === id ? null : id));
   }
 
   const brand = useMarcaDaInstalacao();
@@ -363,7 +381,12 @@ export function SidebarContent({
           const tituloId = `nav-grupo-${group.id}`;
           // Recolhido o sidebar inteiro (rail de 64px), o grupo sempre mostra
           // seus itens — não há onde desenhar cabeçalho nem seta para fechá-lo.
-          const aberto = collapsed || !gruposFechados.has(group.id);
+          const fixo = group.id === GRUPO_FIXO_ABERTO;
+          const aberto = collapsed || fixo || grupoAberto === group.id;
+          // Menu aberto: o grupo lista todas as telas e dispensa o "Ver tudo em …".
+          // Recolhido (trilho de ícones): mantém só os itens do menu e a porta do hub.
+          const itensDoGrupo = collapsed ? items : (listas.get(group.id) ?? items);
+          const mostraHub = collapsed && Boolean(group.hub);
           return (
             // `nav-grupo` (comum a todo grupo) e `nav-grupo-<id>` são contrato
             // público: é por elas que o CSS personalizado de /admin/marca, que só
@@ -375,20 +398,29 @@ export function SidebarContent({
                   Vira um filete separador, que preserva o agrupamento sem texto. */}
               {collapsed ? (
                 <div aria-hidden className="mx-2 border-t first:hidden" />
+              ) : fixo ? (
+                // Grupo fixo: título simples, sem seta — não fecha.
+                <h2
+                  id={tituloId}
+                  className="px-3 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+                >
+                  {t(group.label)}
+                </h2>
               ) : (
                 <h2 id={tituloId}>
                   <button
                     type="button"
                     onClick={() => toggleGrupo(group.id)}
                     aria-expanded={aberto}
-                    className="flex w-full items-center justify-between rounded-md px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
+                    aria-controls={`${tituloId}-lista`}
+                    className="flex w-full items-center justify-between rounded-md px-3 py-1.5 text-sm font-medium text-foreground/80 transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {t(group.label)}
                     <CaretDown
-                      size={12}
+                      size={14}
                       weight="bold"
                       className={cn(
-                        "shrink-0 text-text-subtle transition-transform",
+                        "shrink-0 text-text-subtle transition-transform duration-base",
                         !aberto && "-rotate-90",
                       )}
                       aria-hidden
@@ -398,11 +430,12 @@ export function SidebarContent({
               )}
               {aberto && (
                 <ul
+                  id={`${tituloId}-lista`}
                   aria-labelledby={collapsed ? undefined : tituloId}
                   aria-label={collapsed ? t(group.label) : undefined}
                   className="space-y-1"
                 >
-                  {items.map((item) => {
+                  {itensDoGrupo.map((item) => {
                     const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
                     const Icon = item.icon;
                     const classe = cn(
@@ -468,7 +501,7 @@ export function SidebarContent({
                       </li>
                     );
                   })}
-                  {group.hub && (
+                  {mostraHub && group.hub && (
                     <li>
                       <Link
                         href={group.hub.href}
