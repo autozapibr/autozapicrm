@@ -26382,7 +26382,6 @@ export const DICIONARIO: Traducoes = {
   "Nível 2 — Execução assistida (exige aprovação do usuário)": { es: "Nivel 2 — Ejecución asistida (requiere aprobación del usuario)" },
   "Salvar configurações do Zapito": { es: "Guardar configuración de Zapito" },
   "Avatar animado do Zapito": { es: "Avatar animado de Zapito" },
-  "Aguardando aprovação": { es: "Esperando aprobación" },
   "Executando": { es: "Ejecutando" },
   "Executada": { es: "Ejecutada" },
   "Expirada": { es: "Expirada" },
