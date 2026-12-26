@@ -33,9 +33,14 @@
 import type { NextRequest, NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+import { lerCorpoComTeto, TETO_DO_AVISO } from "@/lib/api/corpo-com-teto";
 import { fail, ok } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
 import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  lojaEmMaisDeUmaEmpresa,
+  recusarLojaEmMaisDeUmaEmpresa,
+} from "@/lib/nuvemshop/loja-em-varias-empresas";
 import { createLgpdRequest } from "@/lib/lgpd/repository";
 import {
   abrirCicloLgpd,
@@ -94,7 +99,9 @@ function verifyHmacSha256(
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   // 1. Read raw body for HMAC
-  const rawBody = await req.text();
+  const lido = await lerCorpoComTeto(req, TETO_DO_AVISO, {});
+  if (!lido.ok) return lido.response;
+  const rawBody = await lido.corpo.text();
 
   // 2. Parse JSON
   let body: NuvemshopStoreRedactPayload;
@@ -120,6 +127,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     .eq("store_metadata->>store_id", storeId)
     .maybeSingle();
 
+  if (lojaEmMaisDeUmaEmpresa(lookupErr)) {
+    return recusarLojaEmMaisDeUmaEmpresa(
+      rawBody,
+      req.headers.get("x-linkedstore-hmac-sha256"),
+      storeId,
+      "store/redact",
+    );
+  }
   if (lookupErr || !integration) {
     console.warn(`[lgpd-store-redact] tenant not found for store_id=${storeId}`);
     return fail("not_found", "integration_not_found", 404);
