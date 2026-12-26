@@ -14,11 +14,16 @@
  */
 
 import type { NextRequest, NextResponse } from "next/server";
+import { lerCorpoComTeto, TETO_DO_AVISO } from "@/lib/api/corpo-com-teto";
 import { fail, ok } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { slugToEvent } from "@/lib/nuvemshop/config";
 import { verifyHmac } from "@/lib/nuvemshop/oauth";
+import {
+  lojaEmMaisDeUmaEmpresa,
+  recusarLojaEmMaisDeUmaEmpresa,
+} from "@/lib/nuvemshop/loja-em-varias-empresas";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -49,7 +54,9 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
     return fail("not_found", `unknown nuvemshop event slug: ${slug}`, 404);
   }
 
-  const rawBody = await req.text();
+  const lido = await lerCorpoComTeto(req, TETO_DO_AVISO, {});
+  if (!lido.ok) return lido.response;
+  const rawBody = await lido.corpo.text();
   let body: NuvemshopPayload;
   try {
     body = JSON.parse(rawBody) as NuvemshopPayload;
@@ -72,6 +79,14 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
     .eq("store_metadata->>store_id", storeId)
     .maybeSingle();
 
+  if (lojaEmMaisDeUmaEmpresa(lookupErr)) {
+    return recusarLojaEmMaisDeUmaEmpresa(
+      rawBody,
+      req.headers.get("x-linkedstore-hmac-sha256"),
+      storeId,
+      event,
+    );
+  }
   if (lookupErr || !integration) {
     // No tenant matches — could be a stale subscription or test ping. We
     // intentionally return 200 so Nuvemshop stops retrying, but log silently.

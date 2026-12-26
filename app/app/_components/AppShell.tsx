@@ -26,11 +26,13 @@ interface AppShellProps {
    * 403 a cada minuto em nome de ninguém.
    */
   podeAtender: boolean;
+  /** O dono da instalação vê recados (`recadosNoCabecalho`, no servidor). */
+  recados?: boolean;
   zapitoAtivo?: boolean;
   children: ReactNode;
 }
 
-export function AppShell({ sidebarCollapsed, podeAtender, zapitoAtivo = false, children }: AppShellProps) {
+export function AppShell({ sidebarCollapsed, podeAtender, recados = false, zapitoAtivo = false, children }: AppShellProps) {
   useInboundMessageAlerts();
   useInboundCallAlerts();
   useCrmAlerts();
@@ -104,7 +106,7 @@ export function AppShell({ sidebarCollapsed, podeAtender, zapitoAtivo = false, c
         data-casca="conteudo"
         className="flex min-h-[calc(100dvh-var(--faixas-de-cima,0px))] min-w-0 flex-1 flex-col"
       >
-        <TopBar />
+        <TopBar recados={recados} />
         {/*
           O RODAPÉ DESCONTA O QUE AS PEÇAS FIXAS OCUPAM (issue #1305).
 
