@@ -1,12 +1,15 @@
 # AutoZapiCRM — espelho do app em produção
 
 Este repositório guarda o estado do app que roda em **https://crm.autozapi.com**
-(snapshot de 15/12/2026).
+(snapshot de 15/12/2026, base atualizada para v1.162.1 em 26/12/2026).
 
 ## Base
 - Upstream: https://github.com/melgarafael/DeskcommCRM (MIT)
-- Versão em produção: **v1.143.0** — commit `7cbf0439f41e744d24608fbd0e5114ef31158a26` (10/12/2026)
-- Imagem em uso: `ghcr.io/melgarafael/deskcommcrm:1.143.0` (app), `deskcomm-scheduler`, `deskcomm-voice-agent`
+- Base atual do repositório: **v1.162.1** — commit `f9cc5fcb2b997510052d36b69332cf52d9fa5821` (19/12/2026)
+- Produção em 26/12/2026: **v1.162.1** (imagem oficial `ghcr.io/melgarafael/deskcommcrm:1.162.1`), sem os patches
+  AutoZapi (Zapito, menu em acordeão, agenda 2000) — a atualização pelo botão do app em 26/12 11:38 UTC
+  devolveu `APP_IMAGE` para a imagem oficial.
+- Imagens próprias (CI `publicar.yml`): `ghcr.io/autozapibr/deskcommcrm-{app,worker,scheduler}:producao`
 - O código aqui é **idêntico ao upstream nessa tag** (árvore limpa, sem commits próprios).
   Não há melhorias de código nossas — o que é "nosso" está em configuração (ver abaixo).
 
