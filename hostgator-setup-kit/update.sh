@@ -265,7 +265,10 @@ if [ -n "$MESMA_TAG" ] && [ -z "$FORCE" ] && ! image_desatualizada; then
   #
   # `manutencao_desce` é `docker rm -f ... || true`: idempotente, custa nada
   # quando não há aviso nenhum de pé, que é o caso comum desta saída.
-  if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$NOME_DA_MANUTENCAO"; then
+  # Captura antes do grep: com set -o pipefail, "cmd | grep -q" pode devolver
+  # 141 (SIGPIPE) quando o grep sai no primeiro match e a cmd ainda escreve.
+  nomes_dos_conteineres="$(docker ps --format '{{.Names}}' 2>/dev/null || true)"
+  if printf '%s\n' "$nomes_dos_conteineres" | grep -qx "$NOME_DA_MANUTENCAO"; then
     manutencao_desce
     c_ylw "⚠ Havia um aviso de manutenção preso de uma atualização anterior — removido."
     c_ylw "  Enquanto ele estava de pé, o CRM respondia 503 para todo mundo."
