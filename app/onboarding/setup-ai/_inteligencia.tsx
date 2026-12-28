@@ -133,7 +133,21 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
               ))}
             </NativeSelect>
           </Field>
-          <Field label={t("A chave")}>
+          <Field
+            label={t("A chave")}
+            description={
+              metaProvedor && metaProvedor.id !== "custom" ? (
+                <a
+                  href={metaProvedor.ondePegarAChave}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline hover:text-foreground"
+                >
+                  {t("Onde pegar a chave")} ↗
+                </a>
+              ) : undefined
+            }
+          >
             <Input
               id="api_key_da_ia"
               type="password"
@@ -144,16 +158,6 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
               }
               autoComplete="off"
             />
-            {metaProvedor && metaProvedor.id !== "custom" ? (
-              <a
-                href={metaProvedor.ondePegarAChave}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-1 inline-block text-xs text-muted-foreground underline hover:text-foreground"
-              >
-                {t("Onde pegar a chave")} ↗
-              </a>
-            ) : null}
           </Field>
         </FieldRow>
 
