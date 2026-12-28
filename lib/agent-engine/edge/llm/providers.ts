@@ -95,6 +95,20 @@ export const REQUESTY_ENDPOINT = 'https://router.requesty.ai/v1';
 export const AIMLAPI_ENDPOINT = 'https://api.aimlapi.com/v1';
 
 /**
+ * OpenCode Zen e OpenCode Go falam a API da OpenAI (Chat Completions), mas por
+ * bases DIFERENTES: `inference/openai/v1` é o pagamento por uso e
+ * `inference/go/openai/v1` é a assinatura Go — a chave de uma não vale na outra.
+ * Endpoint fixo (`aceitaEndpointProprio: false`): a chave só vai para `opencode.ai`.
+ */
+export const OPENCODE_ZEN_ENDPOINT = 'https://opencode.ai/inference/openai/v1';
+export const OPENCODE_GO_ENDPOINT = 'https://opencode.ai/inference/go/openai/v1';
+
+/**
+ * NVIDIA NIM (build.nvidia.com): API de teste OpenAI-compatível, endpoint fixo.
+ */
+export const NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1';
+
+/**
  * O endpoint do CODEX — o mesmo login do ChatGPT, falando a API de resposta.
  *
  * A assinatura (`openai-assinatura`) não tem chave: o `access_token` SIWC
@@ -487,6 +501,31 @@ export function createDefaultRegistry(opts?: {
       createOpenAI({ apiKey, baseURL: AIMLAPI_ENDPOINT, fetch: contain(AIMLAPI_ENDPOINT) }).chat(
         modelId,
       ),
+    /**
+     * OpenCode Zen (pagamento por uso): OpenAI-compatível em `.chat()`.
+     * Endpoint fixo — a chave só vai para `opencode.ai`.
+     */
+    'opencode-zen': (apiKey, modelId) =>
+      createOpenAI({
+        apiKey,
+        baseURL: OPENCODE_ZEN_ENDPOINT,
+        fetch: contain(OPENCODE_ZEN_ENDPOINT),
+      }).chat(modelId),
+    /**
+     * OpenCode Go (assinatura): mesma fábrica, BASE DIFERENTE da Zen —
+     * `inference/go/openai/v1`. Endpoint fixo.
+     */
+    'opencode-go': (apiKey, modelId) =>
+      createOpenAI({
+        apiKey,
+        baseURL: OPENCODE_GO_ENDPOINT,
+        fetch: contain(OPENCODE_GO_ENDPOINT),
+      }).chat(modelId),
+    /**
+     * NVIDIA NIM (trial): OpenAI-compatível, endpoint fixo.
+     */
+    nvidia: (apiKey, modelId) =>
+      createOpenAI({ apiKey, baseURL: NVIDIA_ENDPOINT, fetch: contain(NVIDIA_ENDPOINT) }).chat(modelId),
     /**
      * Provedor personalizado (#1642): o endpoint É DO OPERADOR e vem na
      * credencial (`ai_provider_credentials.base_url`), através de

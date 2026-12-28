@@ -34,7 +34,10 @@ import {
   cabecalhosDeAtribuicaoOpenRouter,
   DEEPSEEK_ENDPOINT,
   fetchDoProvedor,
+  NVIDIA_ENDPOINT,
   OPENAI_CODEX_ENDPOINT,
+  OPENCODE_GO_ENDPOINT,
+  OPENCODE_ZEN_ENDPOINT,
   OPENROUTER_ENDPOINT,
   REQUESTY_ENDPOINT,
 } from "@/lib/agent-engine/edge/llm/providers";
@@ -239,6 +242,25 @@ export function buildModel(
         apiKey,
         baseURL: AIMLAPI_ENDPOINT,
         fetch: fetchDoProvedor(AIMLAPI_ENDPOINT),
+      }).chat(modelId);
+    // OpenCode Zen / Go e NVIDIA: OpenAI-compatíveis, endpoint fixo e contido.
+    case "opencode-zen":
+      return createOpenAI({
+        apiKey,
+        baseURL: OPENCODE_ZEN_ENDPOINT,
+        fetch: fetchDoProvedor(OPENCODE_ZEN_ENDPOINT),
+      }).chat(modelId);
+    case "opencode-go":
+      return createOpenAI({
+        apiKey,
+        baseURL: OPENCODE_GO_ENDPOINT,
+        fetch: fetchDoProvedor(OPENCODE_GO_ENDPOINT),
+      }).chat(modelId);
+    case "nvidia":
+      return createOpenAI({
+        apiKey,
+        baseURL: NVIDIA_ENDPOINT,
+        fetch: fetchDoProvedor(NVIDIA_ENDPOINT),
       }).chat(modelId);
     // Provedor personalizado (#1642): o endereço vem da credencial, junto da
     // chave. SEM endereço a chamada é RECUSADA — ensaio que fosse para a

@@ -31,6 +31,9 @@ import {
   DEEPSEEK_ENDPOINT,
   fetchDoEnderecoDoProvedor,
   fetchDoProvedor,
+  NVIDIA_ENDPOINT,
+  OPENCODE_GO_ENDPOINT,
+  OPENCODE_ZEN_ENDPOINT,
   REQUESTY_ENDPOINT,
 } from "@/lib/agent-engine/edge/llm/providers";
 import { decryptKey, byteaToBuffer } from "@/lib/crypto/aes_gcm";
@@ -897,6 +900,26 @@ function instanciar(
         apiKey,
         baseURL: AIMLAPI_ENDPOINT,
         fetch: fetchDoProvedor(AIMLAPI_ENDPOINT),
+      }).chat(modelId);
+    // OpenCode Zen / Go e NVIDIA: OpenAI-compatíveis com endpoint fixo — a chave
+    // só vai para o host canônico (o mesmo transporte contido dos demais).
+    case "opencode-zen":
+      return createOpenAI({
+        apiKey,
+        baseURL: OPENCODE_ZEN_ENDPOINT,
+        fetch: fetchDoProvedor(OPENCODE_ZEN_ENDPOINT),
+      }).chat(modelId);
+    case "opencode-go":
+      return createOpenAI({
+        apiKey,
+        baseURL: OPENCODE_GO_ENDPOINT,
+        fetch: fetchDoProvedor(OPENCODE_GO_ENDPOINT),
+      }).chat(modelId);
+    case "nvidia":
+      return createOpenAI({
+        apiKey,
+        baseURL: NVIDIA_ENDPOINT,
+        fetch: fetchDoProvedor(NVIDIA_ENDPOINT),
       }).chat(modelId);
     // Provedor personalizado (#1642): endpoint do operador. Sem `baseUrl` não
     // há onde ir — `null` deixa o chamador cair no padrão COM AVISO, que é o

@@ -377,6 +377,63 @@ export const PROVEDORES = [
     prefixoDaChave: "a1b2c3…",
   },
   {
+    id: "opencode-zen",
+    rotulo: "OpenCode Zen (paga por uso)",
+    // OpenCode (Anomaly Innovations, EUA): gateway de modelos testados pelo
+    // próprio time, em `opencode.ai`. A doc não declara o país de processamento
+    // das requisições; registra-se a sede de quem responde a API.
+    pais: "US",
+    sede: "US",
+    paisDeclarado: null,
+    fonteDoPais: null,
+    motivoDaRegiaoNaoDeclarada:
+      "não publica o país de processamento das requisições; registra-se a sede de quem responde a API",
+    ondeExecutaComEndpointProprio: null,
+    quandoUsar:
+      "Pagamento por uso, com os modelos testados pelo OpenCode e alguns gratuitos. Uma chave só, cobrada por consumo — para experimentar sem assinatura. A base é a do pagamento por uso; a da assinatura Go tem outra chave.",
+    aceitaEndpointProprio: false,
+    catalogoSincronizavel: true,
+    ondePegarAChave: "https://opencode.ai/console",
+    prefixoDaChave: "sk-…",
+  },
+  {
+    id: "opencode-go",
+    rotulo: "OpenCode Go (assinatura US$ 10/mês)",
+    pais: "US",
+    sede: "US",
+    paisDeclarado: null,
+    fonteDoPais: null,
+    motivoDaRegiaoNaoDeclarada:
+      "não publica o país de processamento das requisições da assinatura Go; registra-se a sede de quem responde a API",
+    ondeExecutaComEndpointProprio: null,
+    quandoUsar:
+      "Assinatura fixa a partir de US$ 10/mês com limites generosos nos melhores modelos abertos — o custo mensal mais baixo do catálogo. A chave é do plano Go (outra base, não vale no pagamento por uso).",
+    aceitaEndpointProprio: false,
+    catalogoSincronizavel: true,
+    ondePegarAChave: "https://opencode.ai/console/go",
+    prefixoDaChave: "sk-…",
+  },
+  {
+    id: "nvidia",
+    rotulo: "NVIDIA (NIM) — créditos grátis",
+    // NVIDIA Corporation, em Santa Clara. API de teste do NIM em
+    // `integrate.api.nvidia.com`; a doc de trial não declara o país de
+    // processamento. Registra-se a sede.
+    pais: "US",
+    sede: "US",
+    paisDeclarado: null,
+    fonteDoPais: null,
+    motivoDaRegiaoNaoDeclarada:
+      "a API de teste do NIM não declara o país de processamento; registra-se a sede de quem responde a API",
+    ondeExecutaComEndpointProprio: null,
+    quandoUsar:
+      "Créditos grátis ao criar a conta (1.000 de boas-vindas, até 5.000 por uso) nos modelos abertos da NVIDIA e de fabricantes parceiros. Bom para testar sem cartão; a conta de trial não é para produção em volume.",
+    aceitaEndpointProprio: false,
+    catalogoSincronizavel: true,
+    ondePegarAChave: "https://build.nvidia.com/settings/api-keys",
+    prefixoDaChave: "nvapi-…",
+  },
+  {
     id: "custom",
     rotulo: "Provedor personalizado (compatível com OpenAI)",
     // O endpoint é do próprio operador (gateway, LiteLLM, proxy corporativo):

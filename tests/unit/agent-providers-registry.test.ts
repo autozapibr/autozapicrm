@@ -18,10 +18,16 @@ describe("createDefaultRegistry", () => {
       "custom",
       "deepseek",
       "google",
+      // NVIDIA NIM (trial com créditos grátis): OpenAI-compatível, endpoint fixo.
+      "nvidia",
       "openai",
       // A assinatura do ChatGPT (#1639/#1672): mesma fábrica da OpenAI, com o
       // endpoint do Codex e o access_token do login no lugar da chave.
       "openai-assinatura",
+      // OpenCode Zen (pagamento por uso) e Go (assinatura US$ 10/mês): bases
+      // diferentes entre si, as duas OpenAI-compatíveis (Chat Completions).
+      "opencode-go",
+      "opencode-zen",
       "openrouter",
       "requesty",
     ]);

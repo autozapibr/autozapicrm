@@ -1040,6 +1040,31 @@ const HOSTS_DECLARADOS: Record<string, EntradaDeHost> = {
     motivo:
       "endpoint da AI/ML API (agregador OpenAI-compatível) no registry de produção, no runtime de ensaio, no validador de chave e na prova de crédito. É o destino do request, não texto de interface.",
   },
+  "one.autozapi.com": {
+    categoria: "FORNECEDOR",
+    motivo:
+      "Core do AutoZapi ONE: o CRM avisa por `POST /v1/preferences` o opt-out do contato (lib/one/preferences.ts), com a chave de serviço da própria empresa. Endereço em `ONE_URL`, com este como padrão.",
+  },
+  "sb.autozapi.com": {
+    categoria: "CONSOLE",
+    motivo:
+      "console do Supabase multi-tenant do ecossistema, aberto pelo operador no link da tela de Atualizações (app/app/settings/atualizacao/page.tsx). O produto não faz requests para este host.",
+  },
+  "opencode.ai": {
+    categoria: "FORNECEDOR",
+    motivo:
+      "API da OpenCode (Zen paga por uso e Go por assinatura) e a página de onde o operador copia a chave — endpoints fixos em `lib/agent-engine/edge/llm/providers.ts`, só chamados com a credencial da empresa.",
+  },
+  "integrate.api.nvidia.com": {
+    categoria: "FORNECEDOR",
+    motivo:
+      "API de teste do NVIDIA NIM, endpoint fixo em `lib/agent-engine/edge/llm/providers.ts`, só chamado com a credencial da empresa. A chave sai de build.nvidia.com (link mostrado ao operador).",
+  },
+  "build.nvidia.com": {
+    categoria: "CONSOLE",
+    motivo:
+      "é a página onde o operador cria a chave do NVIDIA NIM; o produto não faz requests para este host.",
+  },
   "generativelanguage.googleapis.com": {
     categoria: "FORNECEDOR",
     motivo:
@@ -1546,6 +1571,11 @@ describe("catraca de host de terceiro no código que embarca", () => {
       // Decisão escrita (spec 24, auditoria de site): agregador de bio-links,
       // marca agregador sem fetch — nunca chamado, nunca exibido.
       "beacons.ai",
+      // Decisão escrita: página onde o operador cria a chave do NVIDIA NIM
+      // (link "Onde pegar a chave" — `ondePegarAChave` do provedor `nvidia`).
+      // O produto não fala com este host; a inferência vai para
+      // integrate.api.nvidia.com (FORNECEDOR).
+      "build.nvidia.com",
       // Decisão escrita (spec 24, auditoria de site): assinatura de construtor
       // (Canva) — nunca chamada, nunca exibida.
       "canva.site",
@@ -1635,6 +1665,9 @@ describe("catraca de host de terceiro no código que embarca", () => {
       // protocolo manda. Entrou aqui porque a régua nova do #914 passou a
       // enxergá-lo, e não porque o produto ganhou host novo.
       "s.whatsapp.net",
+      // Decisão escrita: console do Supabase multi-tenant do ecossistema — o
+      // link da tela de Atualizações; o produto não chama o host.
+      "sb.autozapi.com",
       // Decisão escrita (Refs #4727): amostra de FORMATO no segundo campo de
       // base URL da tela de provedores, o do serviço de transcrição da própria
       // organização (#4713). Mesma classe do `mi-gateway.ejemplo.com` acima:

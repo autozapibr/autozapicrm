@@ -23,6 +23,9 @@ import {
   AIMLAPI_ENDPOINT,
   cabecalhosDeAtribuicaoOpenRouter,
   DEEPSEEK_ENDPOINT,
+  NVIDIA_ENDPOINT,
+  OPENCODE_GO_ENDPOINT,
+  OPENCODE_ZEN_ENDPOINT,
   OPENROUTER_ENDPOINT,
   REQUESTY_ENDPOINT,
 } from "@/lib/agent-engine/edge/llm/providers";
@@ -133,6 +136,27 @@ export function montarRequisicaoDeProva(
       // `redirect: "error"`: a chave não segue redirect para outro host.
       return {
         url: `${AIMLAPI_ENDPOINT}/chat/completions`,
+        headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+        body: { model: modelo, max_tokens: 16, messages: msg },
+        redirect: "error",
+      };
+    case "opencode-zen":
+      return {
+        url: `${OPENCODE_ZEN_ENDPOINT}/chat/completions`,
+        headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+        body: { model: modelo, max_tokens: 16, messages: msg },
+        redirect: "error",
+      };
+    case "opencode-go":
+      return {
+        url: `${OPENCODE_GO_ENDPOINT}/chat/completions`,
+        headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+        body: { model: modelo, max_tokens: 16, messages: msg },
+        redirect: "error",
+      };
+    case "nvidia":
+      return {
+        url: `${NVIDIA_ENDPOINT}/chat/completions`,
         headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
         body: { model: modelo, max_tokens: 16, messages: msg },
         redirect: "error",

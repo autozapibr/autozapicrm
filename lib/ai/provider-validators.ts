@@ -477,6 +477,83 @@ export async function validateElevenLabsKey(apiKey: string): Promise<ValidationR
   }
 }
 
+/**
+ * OpenCode Zen / Go: os dois são OpenAI-compatíveis e recusam chave inválida no
+ * `GET /models` (401, medido) — o catálogo sem chave é público (200), então o
+ * header vai SEMPRE: é ele que prova a credencial. Bases diferentes por plano.
+ */
+async function validarOpenCode(endpoint: string, apiKey: string): Promise<ValidationResult> {
+  try {
+    const res = await timedFetch(`${endpoint}/models`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, error: "auth_failed_401" };
+    }
+    if (!res.ok) {
+      return { ok: false, error: `provider_status_${res.status}` };
+    }
+    const json = (await res.json()) as { data?: { id?: string }[] };
+    const models = (json.data ?? []).map((m) => m.id ?? "").filter(Boolean);
+    return { ok: true, models };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.name : "network_error" };
+  }
+}
+
+export function validateOpenCodeZenKey(apiKey: string): Promise<ValidationResult> {
+  return validarOpenCode("https://opencode.ai/inference/openai/v1", apiKey);
+}
+
+export function validateOpenCodeGoKey(apiKey: string): Promise<ValidationResult> {
+  return validarOpenCode("https://opencode.ai/inference/go/openai/v1", apiKey);
+}
+
+/**
+ * NVIDIA NIM: o `GET /models` é público (200 até com chave falsa, medido) —
+ * serve para listar, não para provar a credencial. A prova é uma geração de
+ * 1 token num modelo de chat da própria lista; chave falsa devolve 403
+ * ("Authorization failed", medido).
+ */
+export async function validateNvidiaKey(apiKey: string): Promise<ValidationResult> {
+  const lista = async (): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> => {
+    try {
+      const res = await timedFetch("https://integrate.api.nvidia.com/v1/models", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      if (!res.ok) return { ok: false, error: `provider_status_${res.status}` };
+      const json = (await res.json()) as { data?: { id?: string }[] };
+      return { ok: true, models: (json.data ?? []).map((m) => m.id ?? "").filter(Boolean) };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.name : "network_error" };
+    }
+  };
+  const cat = await lista();
+  if (!cat.ok) return { ok: false, error: cat.error };
+  const chat = cat.models.find(
+    (id) => !/(embed|clip|guard|detector|riva|ocr|translate|synth|cosmos)/i.test(id),
+  );
+  if (!chat) return { ok: true, models: cat.models };
+  try {
+    const res = await timedFetch("https://integrate.api.nvidia.com/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: chat,
+        messages: [{ role: "user", content: "oi" }],
+        max_tokens: 1,
+      }),
+    });
+    if (res.status === 401 || res.status === 403) return { ok: false, error: "auth_failed_401" };
+    if (!res.ok) return { ok: false, error: `provider_status_${res.status}` };
+    return { ok: true, models: cat.models };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.name : "network_error" };
+  }
+}
+
 export function validateProviderKey(
   // A credencial dos dois mundos (chat e serviço) mora na mesma tabela.
   provider: ProvedorComChave | ServiceProvider,
@@ -500,6 +577,12 @@ export function validateProviderKey(
       return validateRequestyKey(apiKey);
     case "aimlapi":
       return validateAimlapiKey(apiKey);
+    case "opencode-zen":
+      return validateOpenCodeZenKey(apiKey);
+    case "opencode-go":
+      return validateOpenCodeGoKey(apiKey);
+    case "nvidia":
+      return validateNvidiaKey(apiKey);
     case "custom":
       return validateCustomKey(apiKey, baseUrl);
     case "typesafe":

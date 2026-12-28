@@ -56,6 +56,7 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
   const [salvando, setSalvando] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [provedor, setProvedor] = useState(inicial.provedor);
+  const metaProvedor = PROVEDORES.find((p) => p.id === provedor);
 
   const temChave = chave.origem !== "nenhuma";
 
@@ -138,9 +139,21 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder={t("Cole aqui a chave que a empresa de IA te deu")}
+              placeholder={
+                metaProvedor?.prefixoDaChave ?? t("Cole aqui a chave que a empresa de IA te deu")
+              }
               autoComplete="off"
             />
+            {metaProvedor && metaProvedor.id !== "custom" ? (
+              <a
+                href={metaProvedor.ondePegarAChave}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-1 inline-block text-xs text-muted-foreground underline hover:text-foreground"
+              >
+                {t("Onde pegar a chave")} ↗
+              </a>
+            ) : null}
           </Field>
         </FieldRow>
 

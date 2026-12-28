@@ -5273,7 +5273,16 @@ export const DICIONARIO: Traducoes = {
   "Uma chave só dá acesso a centenas de modelos de dezenas de fabricantes, inclusive os gratuitos. É o caminho mais simples para experimentar sem abrir conta em cada provedor.": {
     es: "Una sola clave da acceso a cientos de modelos de decenas de fabricantes, incluidos los gratuitos. Es la forma más sencilla de experimentar sin abrir una cuenta con cada proveedor.",
   },
-  "Muito barata e desconta sozinha o trecho repetido da conversa, sem você configurar nada — o custo cai para quem atende com um roteiro que não muda.": {
+    "Pagamento por uso, com os modelos testados pelo OpenCode e alguns gratuitos. Uma chave só, cobrada por consumo — para experimentar sem assinatura. A base é a do pagamento por uso; a da assinatura Go tem outra chave.": {
+    es: "Pago por uso, con los modelos probados por OpenCode y algunos gratuitos. Una sola clave, cobrada por consumo: para experimentar sin suscripción. La base es la de pago por uso; la de la suscripción Go tiene otra clave.",
+  },
+  "Assinatura fixa a partir de US$ 10/mês com limites generosos nos melhores modelos abertos — o custo mensal mais baixo do catálogo. A chave é do plano Go (outra base, não vale no pagamento por uso).": {
+    es: "Suscripción fija desde US$ 10/mes con límites generosos en los mejores modelos abiertos: el costo mensual más bajo del catálogo. La clave es del plan Go (otra base, no sirve en el pago por uso).",
+  },
+  "Créditos grátis ao criar a conta (1.000 de boas-vindas, até 5.000 por uso) nos modelos abertos da NVIDIA e de fabricantes parceiros. Bom para testar sem cartão; a conta de trial não é para produção em volume.": {
+    es: "Créditos gratis al crear la cuenta (1.000 de bienvenida, hasta 5.000 por uso) en los modelos abiertos de NVIDIA y de fabricantes socios. Bueno para probar sin tarjeta; la cuenta de prueba no es para producción en volumen.",
+  },
+"Muito barata e desconta sozinha o trecho repetido da conversa, sem você configurar nada — o custo cai para quem atende com um roteiro que não muda.": {
     es: "Muy barata y descuenta sola la parte repetida de la conversación, sin que configures nada: el costo baja para quien atiende con un guion que no cambia.",
   },
   "Endpoint seu que fala a API da OpenAI — OmniRouter, 9Router, LiteLLM hospedado ou proxy corporativo, num endereço público. Você informa o endereço (base URL) e a chave, e o CRM conversa com ele como conversa com a OpenAI.": {
