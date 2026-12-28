@@ -5292,7 +5292,6 @@ export const DICIONARIO: Traducoes = {
   "Endpoint seu que fala a API da OpenAI — OmniRouter, 9Router, LiteLLM hospedado ou proxy corporativo, num endereço público. Você informa o endereço (base URL) e a chave, e o CRM conversa com ele como conversa com a OpenAI.": {
     es: "Endpoint propio que habla la API de OpenAI — OmniRouter, 9Router, LiteLLM alojado o proxy corporativo, en una dirección pública. Tú informas la dirección (base URL) y la clave, y el CRM conversa con él como conversa con OpenAI.",
   },
-  "Endereço (base URL)": { es: "Dirección (base URL)" },
   "Obrigatório — ex.: https://seu-gateway.example/v1": {
     es: "Obligatorio — ej.: https://tu-gateway.example/v1",
   },
