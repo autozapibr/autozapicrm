@@ -56,7 +56,10 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
   const [salvando, setSalvando] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [provedor, setProvedor] = useState(inicial.provedor);
+  const [baseUrl, setBaseUrl] = useState("");
   const metaProvedor = PROVEDORES.find((p) => p.id === provedor);
+  const ehPersonalizado = provedor === "custom";
+  const enderecoOk = !ehPersonalizado || /^https?:\/\//i.test(baseUrl.trim());
 
   const temChave = chave.origem !== "nenhuma";
 
@@ -161,6 +164,27 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
           </Field>
         </FieldRow>
 
+        {/* O provedor personalizado não tem endereço intrínseco — sem a base URL
+            a chave não tem para onde ir. A régua é a mesma da rota REST:
+            https em produção, sem barra final. */}
+        {ehPersonalizado ? (
+          <FieldRow className="sm:grid-cols-[minmax(0,13rem)_minmax(0,1fr)]">
+            <Field
+              label={t("Endereço (base URL)")}
+              description={t("A raiz da API compatível com OpenAI, por exemplo https://seu-gateway.example/v1")}
+            >
+              <Input
+                id="base_url_da_ia"
+                type="url"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="https://seu-gateway.example/v1"
+                autoComplete="off"
+              />
+            </Field>
+          </FieldRow>
+        ) : null}
+
         {/*
           A escolha vale para a EMPRESA, não só para este atendente — e quem lê
           a tela precisa saber disso antes de escolher, não depois. É a mesma
@@ -175,17 +199,19 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <Button
             type="button"
-            disabled={salvando || apiKey.trim().length < 8}
+            disabled={salvando || apiKey.trim().length < 8 || !enderecoOk}
             onClick={async () => {
               setSalvando(true);
               const fd = new FormData();
               fd.set("provider", provedor);
               fd.set("api_key", apiKey);
+              if (ehPersonalizado) fd.set("base_url", baseUrl);
               const r = await salvarChaveDaIa(fd);
               setSalvando(false);
               if (!r.ok) return toast.error(t(r.erro));
               // A chave sai da memória da tela no mesmo instante em que é aceita.
               setApiKey("");
+              setBaseUrl("");
               setChave({
                 origem: "org",
                 provedor,

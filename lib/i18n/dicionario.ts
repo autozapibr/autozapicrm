@@ -5247,6 +5247,10 @@ export const DICIONARIO: Traducoes = {
   },
   "Falha na validação": { es: "Falló la validación" },
   "Onde pegar a chave": { es: "Dónde obtener la clave" },
+  "Endereço (base URL)": { es: "Dirección (base URL)" },
+  "A raiz da API compatível com OpenAI, por exemplo https://seu-gateway.example/v1": {
+    es: "La raíz de la API compatible con OpenAI, por ejemplo https://seu-gateway.example/v1",
+  },
   // #4519 — a linha de residência de processamento. As frases das situações que
   // NÃO são país ficam aqui inteiras: `desconhecido` e `endereco_proprio` não
   // podem degradar para nada parecido com "fica nos EUA".

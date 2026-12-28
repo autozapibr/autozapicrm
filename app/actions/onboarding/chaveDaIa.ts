@@ -89,6 +89,23 @@ export async function salvarChaveDaIa(formData: FormData): Promise<ResultadoDaCh
     return { ok: false, erro: "Essa chave parece incompleta. Cole a chave inteira, do começo ao fim." };
   }
 
+  // O provedor personalizado (compatível com OpenAI) NÃO tem endereço
+  // intrínseco: sem a base URL ele não tem para onde mandar a chave. A mesma
+  // régua da rota REST (`POST /api/v1/ai/credentials`) vale aqui — barra final
+  // fora, e só o personalizado aceita endereço.
+  const baseUrl = String(formData.get("base_url") ?? "")
+    .trim()
+    .replace(/\/+$/, "");
+  if (provider === "custom" && baseUrl === "") {
+    return { ok: false, erro: "Informe o endereço (base URL) do provedor personalizado." };
+  }
+  if (baseUrl !== "" && !/^https?:\/\//i.test(baseUrl)) {
+    return { ok: false, erro: "O endereço (base URL) precisa começar com http:// ou https://." };
+  }
+  if (provider !== "custom" && baseUrl !== "") {
+    return { ok: false, erro: "Só o provedor personalizado aceita um endereço (base URL) próprio." };
+  }
+
   // Um cliente só para as duas escritas. As duas são service role (a policy de
   // escrita de `organizations` é `orgs_write_platform_admin`, e a credencial é
   // cifrada por aqui de propósito), e as duas são cercadas por `orgId` resolvido
@@ -105,6 +122,7 @@ export async function salvarChaveDaIa(formData: FormData): Promise<ResultadoDaCh
     // credenciais — não é identificador.
     label: "Chave do onboarding",
     apiKey,
+    baseUrl: baseUrl === "" ? undefined : baseUrl,
   });
 
   if (!r.ok) {
