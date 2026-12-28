@@ -118,6 +118,12 @@ const schema = z.object({
    */
   SUPABASE_SERVER_URL: z.string().optional().default(""),
 
+  /**
+   * AutoZapi ONE (o hub dos apps). Vazio = o padrão do código (`https://one.autozapi.com`).
+   * Também é a origem para onde sai o aviso de "sem interesse" (`lib/one/preferences.ts`).
+   */
+  ONE_URL: z.string().optional().default(""),
+
   // Cron / interno
   INTERNAL_SECRET: required("INTERNAL_SECRET"),
   /** Optional dedicated secret for cron endpoints (S-06.07 onwards). */

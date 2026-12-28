@@ -38,6 +38,7 @@ import type { Actor } from "@/lib/api/handlers/types";
 import { encerrarFollowupsDaProspeccao } from "@/lib/followup/encerrar-pela-recusa";
 import { encerraDemanda } from "@/lib/leads/encerramento";
 import { logger } from "@/lib/logger";
+import { avisarOneSemInteresse } from "@/lib/one/preferences";
 import {
   consentComSemInteresse,
   consentSemASemInteresse,
@@ -145,6 +146,7 @@ export async function registrarSemInteresse(
       // ofertas, e não é desta régua fechar negócio por ela.
       if (!ehRecusaSemInteresse(contato.consent))
         return { gravado: false, motivo: "ja_recusado", negociosFechados: 0, followupsEncerrados: 0 };
+      await avisarOneSemInteresse({ organizationId: pedido.organizationId, contactId: pedido.contactId });
       return { gravado: false, motivo: "ja_recusado", ...(await encerrarOQueARecusaAlcanca(admin, pedido)) };
     }
 
@@ -181,6 +183,8 @@ export async function registrarSemInteresse(
       },
     });
 
+    // O "não" sai para o AutoZapi ONE (opt-out + pausa das campanhas em fila). Nunca lança.
+    await avisarOneSemInteresse({ organizationId: pedido.organizationId, contactId: pedido.contactId });
     return { gravado: true, ...(await encerrarOQueARecusaAlcanca(admin, pedido)) };
   }
   logger.error("sem-interesse: recusa NAO gravada — o contato mudou a cada tentativa", {
