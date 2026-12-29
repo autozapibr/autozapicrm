@@ -35,6 +35,13 @@ import {
   provedorDesligadoNaInstalacao,
 } from "@/lib/ai/pontos/provedores-oferecidos";
 import { requireOnboardingCtx, recusaEmTexto, OnboardingError } from "./_shared";
+import { descreverErroDeValidacao } from "@/lib/ai/credenciais/erro-de-validacao";
+import {
+  classificarModelosDoProvedor,
+  type ModeloDaChave,
+} from "@/lib/ai/onboarding/modelos-da-chave";
+import { validateProviderKey } from "@/lib/ai/provider-validators";
+import { PROVEDOR_POR_ASSINATURA } from "@/lib/ai/pontos/provedores";
 
 export type ResultadoDaChave =
   | {
@@ -63,14 +70,18 @@ export async function salvarChaveDaIa(formData: FormData): Promise<ResultadoDaCh
   try {
     ctx = await requireOnboardingCtx();
   } catch (err) {
-    if (err instanceof OnboardingError) return { ok: false, erro: recusaEmTexto(err, "Sua sessão expirou. Entre de novo.") };
+    if (err instanceof OnboardingError)
+      return { ok: false, erro: recusaEmTexto(err, "Sua sessão expirou. Entre de novo.") };
     throw err;
   }
 
   // Guardar chave de provedor é ação de administrador, igual à rota REST. Quem
   // faz o onboarding é o dono, mas o papel é verificado e não presumido.
   if (ctx.role !== "admin") {
-    return { ok: false, erro: "Só um administrador pode cadastrar a chave da inteligência artificial." };
+    return {
+      ok: false,
+      erro: "Só um administrador pode cadastrar a chave da inteligência artificial.",
+    };
   }
 
   const provider = String(formData.get("provider") ?? "");
@@ -86,7 +97,10 @@ export async function salvarChaveDaIa(formData: FormData): Promise<ResultadoDaCh
 
   const apiKey = String(formData.get("api_key") ?? "").trim();
   if (apiKey.length < 8) {
-    return { ok: false, erro: "Essa chave parece incompleta. Cole a chave inteira, do começo ao fim." };
+    return {
+      ok: false,
+      erro: "Essa chave parece incompleta. Cole a chave inteira, do começo ao fim.",
+    };
   }
 
   // O provedor personalizado (compatível com OpenAI) NÃO tem endereço
@@ -96,6 +110,10 @@ export async function salvarChaveDaIa(formData: FormData): Promise<ResultadoDaCh
   const baseUrl = String(formData.get("base_url") ?? "")
     .trim()
     .replace(/\/+$/, "");
+  // O modelo que o seletor mostrou DEPOIS do teste da chave. Sem ele o padrão
+  // da empresa só saía do catálogo curado — que não tem linha para NVIDIA,
+  // OpenCode Zen nem Go, e o passo respondia "a lista ainda não chegou".
+  const modelo = String(formData.get("modelo") ?? "").trim();
   if (provider === "custom" && baseUrl === "") {
     return { ok: false, erro: "Informe o endereço (base URL) do provedor personalizado." };
   }
@@ -103,7 +121,10 @@ export async function salvarChaveDaIa(formData: FormData): Promise<ResultadoDaCh
     return { ok: false, erro: "O endereço (base URL) precisa começar com http:// ou https://." };
   }
   if (provider !== "custom" && baseUrl !== "") {
-    return { ok: false, erro: "Só o provedor personalizado aceita um endereço (base URL) próprio." };
+    return {
+      ok: false,
+      erro: "Só o provedor personalizado aceita um endereço (base URL) próprio.",
+    };
   }
 
   // Um cliente só para as duas escritas. As duas são service role (a policy de
@@ -132,7 +153,8 @@ export async function salvarChaveDaIa(formData: FormData): Promise<ResultadoDaCh
         erro: "Já existe uma chave cadastrada com esse nome. Veja em IA › Credenciais.",
       };
     }
-    if (r.motivo === "assinatura_so_pelo_login") return { ok: false, erro: MENSAGEM_ASSINATURA_SO_PELO_LOGIN };
+    if (r.motivo === "assinatura_so_pelo_login")
+      return { ok: false, erro: MENSAGEM_ASSINATURA_SO_PELO_LOGIN };
     return { ok: false, erro: "Não consegui guardar a chave agora. Tente de novo." };
   }
 
@@ -146,6 +168,7 @@ export async function salvarChaveDaIa(formData: FormData): Promise<ResultadoDaCh
     orgId: ctx.orgId,
     actorUserId: ctx.userId,
     provider,
+    modelo: modelo === "" ? undefined : modelo,
   });
 
   // O passo lê o retrato da instalação no servidor; sem invalidar, ele seguiria
@@ -157,7 +180,11 @@ export async function salvarChaveDaIa(formData: FormData): Promise<ResultadoDaCh
   // padrão da empresa: quem colou a chave tem uma credencial utilizável, e
   // mandá-la colar de novo por um segundo problema seria perder as duas.
   if (padrao.ok) {
-    return { ok: true, final: r.last4, padrao: { provider: padrao.provider, modelo: padrao.modelo } };
+    return {
+      ok: true,
+      final: r.last4,
+      padrao: { provider: padrao.provider, modelo: padrao.modelo },
+    };
   }
   return {
     ok: true,
@@ -165,4 +192,96 @@ export async function salvarChaveDaIa(formData: FormData): Promise<ResultadoDaCh
     padrao: null,
     aviso: padrao.motivo === "sem_modelo_no_catalogo" ? "sem_modelo_no_catalogo" : "nao_gravou",
   };
+}
+
+/**
+ * O BOTÃO DE TESTE DA CHAVE — antes de aplicar a API.
+ *
+ * Colar uma chave no passo de treinar e só descobrir depois que ela não presta
+ * (ou que o provedor não tem modelo que sirva) é o caminho curto para um
+ * atendente em rascunho. Este teste responde, ANTES de gravar:
+ *
+ *  - a chave é aceita pelo provedor? (o mesmo `validateProviderKey` que a tela
+ *    de Credenciais usa — uma régua só, testada nos dois lugares);
+ *  - quais modelos essa chave enxerga? (a lista sai da API do provedor, não do
+ *    catálogo curado, que não tem linha para NVIDIA / OpenCode Zen / Go);
+ *  - quais deles são grátis? (`lib/ai/onboarding/modelos-da-chave.ts`).
+ *
+ * Só LÊ: não grava credencial, não altera a empresa. Gravar é `salvarChaveDaIa`.
+ */
+
+export type ResultadoDoTeste = { ok: true; modelos: ModeloDaChave[] } | { ok: false; erro: string };
+
+export async function testarChaveDaIa(formData: FormData): Promise<ResultadoDoTeste> {
+  let ctx;
+  try {
+    ctx = await requireOnboardingCtx();
+  } catch (err) {
+    if (err instanceof OnboardingError)
+      return { ok: false, erro: recusaEmTexto(err, "Sua sessão expirou. Entre de novo.") };
+    throw err;
+  }
+
+  if (ctx.role !== "admin") {
+    return {
+      ok: false,
+      erro: "Só um administrador pode cadastrar a chave da inteligência artificial.",
+    };
+  }
+
+  const provider = String(formData.get("provider") ?? "");
+  if (!(IDS_DE_PROVEDOR as readonly string[]).includes(provider)) {
+    return { ok: false, erro: "Escolha qual inteligência artificial você contratou." };
+  }
+  if (provider === PROVEDOR_POR_ASSINATURA) {
+    return {
+      ok: false,
+      erro: "A conta do ChatGPT não se cadastra colando uma chave: ela se conecta pelo botão de login em IA › Credenciais.",
+    };
+  }
+  if (await provedorDesligadoNaInstalacao(createAdminClient(), provider)) {
+    return { ok: false, erro: MENSAGEM_PROVEDOR_DESLIGADO };
+  }
+
+  const apiKey = String(formData.get("api_key") ?? "").trim();
+  if (apiKey.length < 8) {
+    return {
+      ok: false,
+      erro: "Essa chave parece incompleta. Cole a chave inteira, do começo ao fim.",
+    };
+  }
+
+  const baseUrl = String(formData.get("base_url") ?? "")
+    .trim()
+    .replace(/\/+$/, "");
+  if (provider === "custom" && baseUrl === "") {
+    return { ok: false, erro: "Informe o endereço (base URL) do provedor personalizado." };
+  }
+  if (baseUrl !== "" && !/^https?:\/\//i.test(baseUrl)) {
+    return { ok: false, erro: "O endereço (base URL) precisa começar com http:// ou https://." };
+  }
+  if (provider !== "custom" && baseUrl !== "") {
+    return {
+      ok: false,
+      erro: "Só o provedor personalizado aceita um endereço (base URL) próprio.",
+    };
+  }
+
+  const r = await validateProviderKey(
+    provider as (typeof IDS_DE_PROVEDOR)[number],
+    apiKey,
+    baseUrl === "" ? undefined : baseUrl,
+  );
+  if (!r.ok) {
+    const descrito = descreverErroDeValidacao(r.error, provider);
+    if (descrito.generico) {
+      return { ok: false, erro: `Falha ao validar a chave (${r.error}).` };
+    }
+    return {
+      ok: false,
+      erro: descrito.frase || "Não consegui validar a chave agora. Tente de novo.",
+    };
+  }
+
+  return { ok: true, modelos: classificarModelosDoProvedor(provider, r.models, r.gratuitos ?? []) };
 }

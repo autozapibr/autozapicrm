@@ -8,7 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, FieldRow } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
-import { salvarChaveDaIa } from "@/app/actions/onboarding/chaveDaIa";
+import {
+  salvarChaveDaIa,
+  testarChaveDaIa,
+  type ResultadoDoTeste,
+} from "@/app/actions/onboarding/chaveDaIa";
+import { escolherModeloInicial } from "@/lib/ai/onboarding/modelos-da-chave";
 import { opcoesDeProvedor } from "@/lib/ai/opcoes-de-provedor";
 import { PROVEDOR_POR_ASSINATURA, PROVEDORES } from "@/lib/ai/pontos/provedores";
 import { explicacaoParaQuemInstala } from "@/lib/instalacao/explicacao-da-falha";
@@ -57,6 +62,12 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
   const [apiKey, setApiKey] = useState("");
   const [provedor, setProvedor] = useState(inicial.provedor);
   const [baseUrl, setBaseUrl] = useState("");
+  // O TESTE antes de aplicar (pedido do Rafa): confere a chave no provedor e
+  // traz a lista de modelos — os grátis primeiro. Sem ele, a chave era gravada
+  // às cegas e a lista de modelos só aparecia depois, no painel.
+  const [testando, setTestando] = useState(false);
+  const [teste, setTeste] = useState<ResultadoDoTeste | null>(null);
+  const [modelo, setModelo] = useState("");
   const metaProvedor = PROVEDORES.find((p) => p.id === provedor);
   const ehPersonalizado = provedor === "custom";
   const enderecoOk = !ehPersonalizado || /^https?:\/\//i.test(baseUrl.trim());
@@ -75,8 +86,7 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
         const corpo = r.ok ? await r.json() : null;
         if (!vivo) return;
         const p = corpo?.data?.prova as
-          | { feita: boolean; ok?: boolean; codigo?: string; aindaVerificando?: boolean }
-          | undefined;
+          { feita: boolean; ok?: boolean; codigo?: string; aindaVerificando?: boolean } | undefined;
 
         // A chave recém-colada ainda está sendo validada em segundo plano, e
         // `loadCredential` recusa credencial não validada. Medido percorrendo o
@@ -123,15 +133,22 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
             <NativeSelect
               id="provedor_da_ia"
               value={provedor}
-              onChange={(e) => setProvedor(e.target.value)}
+              onChange={(e) => {
+                setProvedor(e.target.value);
+                setTeste(null);
+                setModelo("");
+              }}
             >
               {/* A assinatura do ChatGPT nunca: ela não se cola, conecta-se pelo login em Credenciais. O valor JÁ GRAVADO, porém, não pode sumir da caixa — a mesma régua do painel de Provedores (#5910). */}
               {opcoesDeProvedor(
-                PROVEDORES.filter((p) => p.id !== PROVEDOR_POR_ASSINATURA),
+                PROVEDORES.filter((p) => p.id !== PROVEDOR_POR_ASSINATURA).sort(
+                  (a, b) => prioridadeGratuita(a.id) - prioridadeGratuita(b.id),
+                ),
                 provedor,
               ).map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.rotulo}
+                  {TEM_MODELOS_GRATIS.has(p.id) ? ` — ${t("tem modelos grátis")}` : ""}
                 </option>
               ))}
             </NativeSelect>
@@ -155,7 +172,10 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
               id="api_key_da_ia"
               type="password"
               value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
+              onChange={(e) => {
+                setApiKey(e.target.value);
+                setTeste(null);
+              }}
               placeholder={
                 metaProvedor?.prefixoDaChave ?? t("Cole aqui a chave que a empresa de IA te deu")
               }
@@ -171,18 +191,71 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
           <FieldRow className="sm:grid-cols-[minmax(0,13rem)_minmax(0,1fr)]">
             <Field
               label={t("Endereço (base URL)")}
-              description={t("A raiz da API compatível com OpenAI, por exemplo https://seu-gateway.example/v1")}
+              description={t(
+                "A raiz da API compatível com OpenAI, por exemplo https://seu-gateway.example/v1",
+              )}
             >
               <Input
                 id="base_url_da_ia"
                 type="url"
                 value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
+                onChange={(e) => {
+                  setBaseUrl(e.target.value);
+                  setTeste(null);
+                }}
                 placeholder="https://seu-gateway.example/v1"
                 autoComplete="off"
               />
             </Field>
           </FieldRow>
+        ) : null}
+
+        {/* O TESTE antes de aplicar — e a lista de modelos que ele devolve. */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={testando || apiKey.trim().length < 8 || !enderecoOk}
+            onClick={async () => {
+              setTestando(true);
+              setTeste(null);
+              const fd = new FormData();
+              fd.set("provider", provedor);
+              fd.set("api_key", apiKey);
+              if (ehPersonalizado) fd.set("base_url", baseUrl);
+              const r = await testarChaveDaIa(fd);
+              setTestando(false);
+              setTeste(r);
+              if (r.ok) setModelo(escolherModeloInicial(r.modelos));
+            }}
+          >
+            {testando ? t("Testando...") : t("Testar chave")}
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            {teste?.ok
+              ? t("Chave aceita. Escolha o modelo que ele vai usar:")
+              : t("O teste confere a chave no provedor antes de guardar.")}
+          </span>
+        </div>
+
+        {teste && !teste.ok ? (
+          <p className="text-sm text-amber-700 dark:text-amber-500">{teste.erro}</p>
+        ) : null}
+
+        {teste?.ok ? (
+          <Field label={t("Modelo")} description={t("Os gratuitos aparecem primeiro.")}>
+            <NativeSelect
+              id="modelo_da_ia"
+              value={modelo}
+              onChange={(e) => setModelo(e.target.value)}
+            >
+              {teste.modelos.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.gratis ? `${m.id} — ${t("grátis")}` : m.id}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
         ) : null}
 
         {/*
@@ -206,6 +279,7 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
               fd.set("provider", provedor);
               fd.set("api_key", apiKey);
               if (ehPersonalizado) fd.set("base_url", baseUrl);
+              if (modelo !== "") fd.set("modelo", modelo);
               const r = await salvarChaveDaIa(fd);
               setSalvando(false);
               if (!r.ok) return toast.error(t(r.erro));
@@ -279,4 +353,19 @@ export function InteligenciaDele({ inicial }: { inicial: EstadoDaChave }) {
       </p>
     </section>
   );
+}
+
+/**
+ * A ordem do seletor: os provedores com caminho gratuito primeiro — é o que o
+ * Rafa pediu ("deixando evidente os gratuitos e dando preferência a eles").
+ * Fora da lista, todos os demais mantêm a ordem do vocabulário.
+ */
+const PROVEDORES_GRATUITOS = ["nvidia", "opencode-zen", "openrouter"] as const;
+
+/** Os que recebem o selo textual no rótulo — a NVIDIA já diz "créditos grátis". */
+const TEM_MODELOS_GRATIS = new Set<string>(["opencode-zen", "openrouter"]);
+
+function prioridadeGratuita(id: string): number {
+  const i = (PROVEDORES_GRATUITOS as readonly string[]).indexOf(id);
+  return i === -1 ? PROVEDORES_GRATUITOS.length : i;
 }

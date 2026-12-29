@@ -57,8 +57,13 @@ export type ResultadoDoPadrao =
       ok: true;
       provider: string;
       modelo: string;
-      /** De onde o modelo saiu: o marcado como padrão, ou a escolha automática. */
-      origem: "curado" | "automatico";
+      /**
+       * De onde o modelo saiu: o marcado como padrão, a escolha automática do
+       * catálogo, ou o modelo que o operador ESCOLHEU na tela depois de testar
+       * a chave (`modelo` no pedido — usado quando o provedor não tem linha no
+       * catálogo curado, ex.: NVIDIA, OpenCode Zen/Go).
+       */
+      origem: "curado" | "automatico" | "escolhido";
     }
   | {
       ok: false;
@@ -77,14 +82,28 @@ export interface PedidoDePadrao {
   orgId: string;
   actorUserId: string;
   provider: string;
+  /**
+   * O modelo que o operador escolheu no seletor depois de testar a chave.
+   * Quando vem preenchido, é ELE o padrão — o catálogo curado não tem linha
+   * para todo provedor (NVIDIA e OpenCode não têm), e exigir do catálogo era o
+   * que fazia a chave ser aceita e a empresa continuar com a IA anterior.
+   */
+  modelo?: string;
 }
 
 export async function definirPadraoDeIaDaOrganizacao(
   p: PedidoDePadrao,
 ): Promise<ResultadoDoPadrao> {
-  const escolha = await escolherModeloNoCatalogo(p.admin, p.provider);
-  if (escolha === null) return { ok: false, motivo: "leitura_falhou" };
-  if (!escolha.escolhido) return { ok: false, motivo: "sem_modelo_no_catalogo" };
+  const escolhido = (p.modelo ?? "").trim();
+  let escolha: { modelId: string; origem: "curado" | "automatico" | "escolhido" };
+  if (escolhido) {
+    escolha = { modelId: escolhido, origem: "escolhido" };
+  } else {
+    const doCatalogo = await escolherModeloNoCatalogo(p.admin, p.provider);
+    if (doCatalogo === null) return { ok: false, motivo: "leitura_falhou" };
+    if (!doCatalogo.escolhido) return { ok: false, motivo: "sem_modelo_no_catalogo" };
+    escolha = { modelId: doCatalogo.modelId, origem: doCatalogo.origem };
+  }
 
   const { data: orgAtual, error: leituraErr } = await p.admin
     .from("organizations")

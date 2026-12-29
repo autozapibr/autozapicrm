@@ -19,6 +19,13 @@ import { env } from "@/lib/env";
 export interface ValidationOk {
   ok: true;
   models: string[];
+  /**
+   * Os ids da lista que saíram por preço zero na origem (hoje: OpenCode Zen,
+   * que publica `cost.text.*.price` no `GET /models`). Campo opcional porque
+   * a maioria dos provedores não publica preço nesse endpoint — a marcação
+   * "grátis" desses fica com a régua de `lib/ai/onboarding/modelos-da-chave.ts`.
+   */
+  gratuitos?: string[];
 }
 
 export interface ValidationFail {
@@ -39,7 +46,11 @@ const TIMEOUT_MS = 5000;
 /** Só do provedor personalizado — ver `validateCustomKey`. */
 const TIMEOUT_MS_CUSTOM = 10000;
 
-async function timedFetch(url: string, init: RequestInit, timeoutMs: number = TIMEOUT_MS): Promise<Response> {
+async function timedFetch(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = TIMEOUT_MS,
+): Promise<Response> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -409,13 +420,17 @@ export async function validateCustomKey(
   const recusa = await motivoDaRecusaDeDestino(base, "organizacao");
   if (recusa) return { ok: false, error: recusa };
   try {
-    const res = await timedFetch(`${base}/models`, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${apiKey}` },
-      // Redirect não é seguido: um endpoint público que responde 3xx para a
-      // rede interna furaria a régua acima.
-      redirect: "manual",
-    }, TIMEOUT_MS_CUSTOM);
+    const res = await timedFetch(
+      `${base}/models`,
+      {
+        method: "GET",
+        headers: { Authorization: `Bearer ${apiKey}` },
+        // Redirect não é seguido: um endpoint público que responde 3xx para a
+        // rede interna furaria a régua acima.
+        redirect: "manual",
+      },
+      TIMEOUT_MS_CUSTOM,
+    );
     if (res.status >= 300 && res.status < 400) {
       return { ok: false, error: "unsafe_url:redirect_not_followed" };
     }
@@ -494,9 +509,25 @@ async function validarOpenCode(endpoint: string, apiKey: string): Promise<Valida
     if (!res.ok) {
       return { ok: false, error: `provider_status_${res.status}` };
     }
-    const json = (await res.json()) as { data?: { id?: string }[] };
-    const models = (json.data ?? []).map((m) => m.id ?? "").filter(Boolean);
-    return { ok: true, models };
+    const json = (await res.json()) as {
+      data?: {
+        id?: string;
+        cost?: { text?: { input?: { price?: number }; output?: { price?: number } } };
+      }[];
+    };
+    const modelosDaApi = json.data ?? [];
+    const models = modelosDaApi.map((m) => m.id ?? "").filter(Boolean);
+    // O Zen publica o preço por token de cada modelo no próprio `GET /models`;
+    // `0` nos dois lados é o degrau gratuito. Quando a API não manda `cost`, a
+    // lista fica vazia e a marcação cai no sufixo `-free` do id.
+    const gratuitos = modelosDaApi
+      .filter((m) => {
+        const preco = m.cost?.text;
+        return preco?.input?.price === 0 && preco?.output?.price === 0;
+      })
+      .map((m) => m.id ?? "")
+      .filter(Boolean);
+    return { ok: true, models, gratuitos };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.name : "network_error" };
   }
@@ -517,7 +548,9 @@ export function validateOpenCodeGoKey(apiKey: string): Promise<ValidationResult>
  * ("Authorization failed", medido).
  */
 export async function validateNvidiaKey(apiKey: string): Promise<ValidationResult> {
-  const lista = async (): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> => {
+  const lista = async (): Promise<
+    { ok: true; models: string[] } | { ok: false; error: string }
+  > => {
     try {
       const res = await timedFetch("https://integrate.api.nvidia.com/v1/models", {
         method: "GET",
@@ -596,7 +629,7 @@ export function validateProviderKey(
       return Promise.resolve({
         ok: false,
         error:
-          'assinatura_pelo_login: esta credencial não é uma chave — conecte a conta do ChatGPT no painel de Credenciais desta empresa.',
+          "assinatura_pelo_login: esta credencial não é uma chave — conecte a conta do ChatGPT no painel de Credenciais desta empresa.",
       });
     default: {
       // Sem `never` aqui: o tipo é derivado das listas, e elas
