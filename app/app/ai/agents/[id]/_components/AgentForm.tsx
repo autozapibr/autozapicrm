@@ -31,7 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TokenCounter } from "@/lib/ui/TokenCounter";
-import { Info } from "@/lib/ui/icons";
+import { Info, Sparkle } from "@/lib/ui/icons";
 import { useT } from "@/hooks/i18n/useT";
 import { useTagDeIdioma } from "@/hooks/i18n/useLocaleDeData";
 import Link from "next/link";
@@ -891,12 +891,81 @@ export function AgentForm(props: Props) {
    * de `maxLength` são o mesmo conserto (#3951), e a cópia do modo simples
    * tinha voltado a cortar a colagem em 20.000.
    */
+  const [assistindoPrompt, setAssistindoPrompt] = React.useState(false);
+  const [promptAnteriorIA, setPromptAnteriorIA] = React.useState<string | null>(null);
+
+  async function estruturarPromptComIA() {
+    if (assistindoPrompt || disabled) return;
+    setAssistindoPrompt(true);
+    try {
+      const res = await fetch("/api/v1/ai/prompt-assist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt_atual: form.system_prompt,
+          agent_name: form.name,
+        }),
+      });
+      const payload = (await res.json().catch(() => null)) as {
+        data?: { prompt?: string; resumo?: string };
+        error?: { message?: string };
+      } | null;
+      const novoPrompt = payload?.data?.prompt?.trim();
+      if (!res.ok || !novoPrompt) {
+        toast.error(payload?.error?.message ?? t("Não foi possível estruturar o prompt agora."));
+        return;
+      }
+      setPromptAnteriorIA(form.system_prompt);
+      patch({ system_prompt: novoPrompt });
+      toast.success(
+        payload?.data?.resumo ??
+          t("Prompt estruturado com IA usando os dados do negócio e seu rascunho."),
+      );
+    } catch {
+      toast.error(t("Não foi possível estruturar o prompt agora."));
+    } finally {
+      setAssistindoPrompt(false);
+    }
+  }
+
   function cartaoDoPrompt(titulo: string, rotulo?: string) {
     return (
       <Card className="space-y-2 p-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium">{titulo}</h3>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {!disabled ? (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1.5 border-primary/40 px-2.5 text-xs text-primary hover:bg-primary/10 hover:text-primary"
+                  disabled={assistindoPrompt}
+                  onClick={() => void estruturarPromptComIA()}
+                  title={t(
+                    "Usa os dados já coletados do seu negócio e o que você digitou para estruturar o prompt",
+                  )}
+                >
+                  <Sparkle className="h-3.5 w-3.5" />
+                  {assistindoPrompt ? t("Estruturando…") : t("Estruturar com IA")}
+                </Button>
+                {promptAnteriorIA !== null ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-xs text-muted-foreground"
+                    onClick={() => {
+                      patch({ system_prompt: promptAnteriorIA });
+                      setPromptAnteriorIA(null);
+                    }}
+                  >
+                    {t("Desfazer")}
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
             {/* O contador é o aviso que chega ANTES do erro: quem cola um
               texto grande vê na hora que ele não vai caber, em vez de
               descobrir depois — ou nunca. */}

@@ -260,7 +260,9 @@ export function ZapitoWidget() {
   const [pendingBadgeCount, setPendingBadgeCount] = useState(0);
 
   const endRef = useRef<HTMLDivElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const seqRef = useRef(0);
+  const [bubbleSuppressed, setBubbleSuppressed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const inputBeforeVoiceRef = useRef("");
@@ -289,6 +291,29 @@ export function ZapitoWidget() {
       window.removeEventListener("resize", onResize);
     };
   }, [savedPos]);
+
+  useEffect(() => {
+    const onPointerDownOutside = (e: globalThis.PointerEvent) => {
+      const root = containerRef.current;
+      if (!root) return;
+      if (!root.contains(e.target as Node)) {
+        setOpen(false);
+        setBubbleSuppressed(true);
+      }
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        setBubbleSuppressed(true);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDownOutside);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDownOutside);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -925,8 +950,12 @@ export function ZapitoWidget() {
     };
   }, [effectivePos]);
 
+  const bubbleBelow = Boolean(effectivePos && effectivePos.y < 130);
+  const bubbleAlignLeft = Boolean(effectivePos && effectivePos.x < 220);
+
   return (
     <div
+      ref={containerRef}
       className={cn("fixed z-40", !effectivePos && "right-4 sm:right-6")}
       style={
         effectivePos
@@ -1289,11 +1318,18 @@ export function ZapitoWidget() {
         </section>
       )}
 
-      <div className="group relative flex justify-end">
-        {!open && (
+      <div
+        className="group relative flex justify-end"
+        onPointerEnter={() => setBubbleSuppressed(false)}
+      >
+        {!open && !bubbleSuppressed && (
           <div
             role="tooltip"
-            className="pointer-events-none absolute right-0 bottom-full mb-2.5 w-64 translate-y-1 rounded-2xl border border-primary/25 bg-popover px-3.5 py-2.5 text-xs leading-relaxed text-popover-foreground opacity-0 shadow-xl transition-all duration-200 ease-out group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100"
+            className={cn(
+              "pointer-events-none absolute w-64 rounded-2xl border border-primary/25 bg-popover px-3.5 py-2.5 text-xs leading-relaxed text-popover-foreground opacity-0 shadow-xl transition-all duration-200 ease-out group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100",
+              bubbleBelow ? "top-full mt-2.5 -translate-y-1" : "bottom-full mb-2.5 translate-y-1",
+              bubbleAlignLeft ? "left-0" : "right-0",
+            )}
           >
             <p>
               {t(
@@ -1302,14 +1338,23 @@ export function ZapitoWidget() {
             </p>
             <span
               aria-hidden="true"
-              className="absolute right-5 -bottom-1.5 h-3 w-3 rotate-45 border-r border-b border-primary/25 bg-popover"
+              className={cn(
+                "absolute h-3 w-3 rotate-45 border-primary/25 bg-popover",
+                bubbleBelow
+                  ? "-top-1.5 border-t border-l"
+                  : "-bottom-1.5 border-r border-b",
+                bubbleAlignLeft ? "left-5" : "right-5",
+              )}
             />
           </div>
         )}
 
         <button
           type="button"
-          onPointerDown={handleLauncherPointerDown}
+          onPointerDown={(e) => {
+            setBubbleSuppressed(true);
+            handleLauncherPointerDown(e);
+          }}
           onPointerMove={handleLauncherPointerMove}
           onPointerUp={handleLauncherPointerUp}
           onClick={handleLauncherClick}
