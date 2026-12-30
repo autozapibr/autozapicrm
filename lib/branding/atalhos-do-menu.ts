@@ -29,7 +29,7 @@ import { logger } from "@/lib/logger";
 // client component, importa daqui. A leitura do banco, com memória, mora em
 // `atalhos-do-menu-leitura.ts`, só no servidor.
 export const CHAVE_ATALHOS_DO_MENU = "APP_ATALHOS_DO_MENU";
-export const MAX_ATALHOS_DO_MENU = 3;
+export const MAX_ATALHOS_DO_MENU = 6;
 export const MAX_NOME_DO_ATALHO = 24;
 export const MAX_URL_DO_ATALHO = 2048;
 

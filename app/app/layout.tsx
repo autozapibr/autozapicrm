@@ -1,5 +1,6 @@
 import { InterfaceRefresh } from "@/hooks/auth/InterfaceRefresh";
 import { redirect } from "next/navigation";
+import Script from "next/script";
 import { cookies, headers } from "next/headers";
 import {
   exigirProvaDeMfa,
@@ -515,6 +516,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           shell
         )}
       </div>
+      <Script
+        src="https://one.autozapi.com/static/one-ecosystem.js?v=1"
+        data-app="crm"
+        data-mode="switcher-only"
+        strategy="afterInteractive"
+      />
       </ProvedorDeCoresDasEtiquetas>
     </AuthProvider>
     </IdiomaProvider>
