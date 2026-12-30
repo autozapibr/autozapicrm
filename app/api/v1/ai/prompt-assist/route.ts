@@ -88,7 +88,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 
   const db = createAdminClient();
-  const orgId = authz.org.id;
+  const orgId = authz.org.orgId;
 
   const [orgRes, produtosRes, funisRes, fontesRes, memRes] = await Promise.all([
     db.from("organizations").select("name").eq("id", orgId).maybeSingle(),
