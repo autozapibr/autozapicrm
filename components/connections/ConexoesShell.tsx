@@ -92,8 +92,8 @@ export function ConexoesShell({
   const aba =
     abaParam === "sociais"
       ? "sociais"
-      : abaParam === "oficial"
-      ? "oficial"
+      : abaParam === "numeros"
+      ? "numeros"
       : abaParam === "parceiro"
         ? "parceiro"
         : abaParam === "telefonia"
@@ -108,12 +108,12 @@ export function ConexoesShell({
                 ? "bot"
                 : abaParam === "chat" && chat
                   ? "chat"
-                  : "numeros";
+                  : "oficial";
   const sub = params.get("sub") === "templates" ? "templates" : "conexao";
 
   const irPara = (proximaAba: string, proximaSub?: string): void => {
     const q = new URLSearchParams();
-    if (proximaAba !== "numeros") q.set("aba", proximaAba);
+    if (proximaAba !== "oficial") q.set("aba", proximaAba);
     if (proximaSub && proximaSub !== "conexao") q.set("sub", proximaSub);
     const qs = q.toString();
     // `scroll: false`: trocar de aba não é navegar para outra página; jogar o
@@ -134,8 +134,8 @@ export function ConexoesShell({
             a frase custou menos que abrir exceção no gate, e o gate continua
             estrito: o dia em que alguém escrever o nome do provider aqui DE VERDADE,
             ele reprova igual. */}
-        <TabsTrigger value="numeros">{t("Números por QR")}</TabsTrigger>
         <TabsTrigger value="oficial">{t("API Oficial (Meta)")}</TabsTrigger>
+        <TabsTrigger value="numeros">{t("Números por QR")}</TabsTrigger>
         {/* "Provedor parceiro" e não a marca: o rótulo da marca vem do servidor
             (`lib/channels/connect`), porque a tela não pode nomear provider — e
             porque no dia em que houver um segundo parceiro esta aba não muda.
