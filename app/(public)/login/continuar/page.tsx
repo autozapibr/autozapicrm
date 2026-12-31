@@ -22,9 +22,10 @@ export const generateMetadata = () => tituloDaTelaPublica((t) => t("Confirmar ac
 export default async function ContinuarPage({
   searchParams,
 }: {
-  searchParams: Promise<{ token_hash?: string; type?: string }>;
+  searchParams: Promise<{ token_hash?: string; type?: string; next?: string }>;
 }) {
-  const { token_hash: tokenHash, type } = await searchParams;
+  const { token_hash: tokenHash, type, next } = await searchParams;
+  const nextSafe = next && next.startsWith("/") && !next.startsWith("//") ? next : "";
   const supabase = await createClient();
   const {
     data: { user },
@@ -55,6 +56,7 @@ export default async function ContinuarPage({
       <form method="post" action="/auth/confirm">
         <input type="hidden" name="token_hash" value={tokenHash} />
         <input type="hidden" name="type" value={type} />
+        {nextSafe ? <input type="hidden" name="next" value={nextSafe} /> : null}
         <Button type="submit" className="w-full">
           {t("Continuar")}
         </Button>

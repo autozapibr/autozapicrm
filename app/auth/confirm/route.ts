@@ -94,10 +94,23 @@ export async function GET(request: NextRequest) {
     const continuar = new URL("/login/continuar", env.NEXT_PUBLIC_APP_URL);
     continuar.searchParams.set("type", type);
     continuar.searchParams.set("token_hash", tokenHash);
+    const nextParam = url.searchParams.get("next");
+    if (nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//")) {
+      continuar.searchParams.set("next", nextParam);
+    }
     return NextResponse.redirect(continuar);
   }
 
-  return confirmar({ tokenHash: null, code, type: type as EmailOtpType | null, request, status: 307, pelaPonte: true });
+  const nextGet = url.searchParams.get("next");
+  return confirmar({
+    tokenHash: null,
+    code,
+    type: type as EmailOtpType | null,
+    next: nextGet && nextGet.startsWith("/") && !nextGet.startsWith("//") ? nextGet : null,
+    request,
+    status: 307,
+    pelaPonte: true,
+  });
 }
 
 /** O botão "Continuar" de `/login/continuar` — o único caminho que gasta o `token_hash`. */
@@ -107,11 +120,14 @@ export async function POST(request: NextRequest) {
     const valor = form?.get(nome);
     return typeof valor === "string" && valor.length > 0 ? valor : null;
   };
+  const nextRaw = campo("next");
+  const nextSafe = nextRaw && nextRaw.startsWith("/") && !nextRaw.startsWith("//") ? nextRaw : null;
   // 303 e não 307: o 307 repetiria o POST no destino (`/login/reset`, `/app`…).
   return confirmar({
     tokenHash: campo("token_hash"),
     code: null,
     type: campo("type") as EmailOtpType | null,
+    next: nextSafe,
     request,
     status: 303,
     // O POST vem do formulário de `/login/continuar`, isto é, de um documento
@@ -125,6 +141,7 @@ async function confirmar({
   tokenHash,
   code,
   type,
+  next = null,
   request,
   status,
   pelaPonte,
@@ -132,6 +149,7 @@ async function confirmar({
   tokenHash: string | null;
   code: string | null;
   type: EmailOtpType | null;
+  next?: string | null;
   request: NextRequest;
   status: 303 | 307;
   /** `true` = esta volta chegou por navegação vinda de OUTRO site (issue #4335). */
@@ -292,6 +310,10 @@ async function confirmar({
   //
   // Depois de `decidirConviteDoSignup`, de propósito: quem tem convite válido já
   // saiu acima, então esta guarda só alcança quem chegou sem convite nenhum.
+  if (type === "magiclink") {
+    return await sair(next || "/app");
+  }
+
   const modo = await modoDeCadastro();
   if (modo === "so_convite") {
     await audit({
