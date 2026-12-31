@@ -91,7 +91,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   const orgId = authz.org.orgId;
 
   const [orgRes, produtosRes, funisRes, fontesRes, memRes] = await Promise.all([
-    db.from("organizations").select("name").eq("id", orgId).maybeSingle(),
+    db.from("organizations").select("display_name, legal_name").eq("id", orgId).maybeSingle(),
     db
       .from("catalog_products")
       .select("nome, descricao")
@@ -118,7 +118,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       .limit(10),
   ]);
 
-  const orgName = String(orgRes.data?.name ?? "").trim();
+  const orgName = String(orgRes.data?.display_name ?? orgRes.data?.legal_name ?? "").trim();
   const produtos = (produtosRes.data ?? [])
     .map((p) => {
       const desc = p.descricao ? `: ${String(p.descricao).slice(0, 120)}` : "";
